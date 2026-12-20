@@ -93,6 +93,7 @@ M1 ──▶ M2 ──▶ M3 ──▶ M4 ──▶ M5 (v1.0)
 | SES-1 | Session owns scene, id to index translation, debounced autosave | Edits survive crash after 1 s |
 | SES-2 | Structural changes by off-thread graph rebuild and swap | Adding a strip causes no dropout |
 | SES-3 | Snapshots | Recall changes mix parameters only, under 1 block |
+| IMP-1 | Voicemeeter Banana settings import (`ovra import-vm`) | Reference installation imports, validates, and routes as in Voicemeeter |
 
 ### E-WIN: Windows low-latency backend (`ovra-engine::backend::wasapi`)
 | Id | Task | Acceptance |
@@ -105,7 +106,7 @@ M1 ──▶ M2 ──▶ M3 ──▶ M4 ──▶ M5 (v1.0)
 ### E-DRF: Drift and rate conversion (`ovra-engine::link`)
 | Id | Task | Acceptance |
 |---|---|---|
-| DRF-1 | PI-controlled `rubato` resampler per follower | 24 h soak with two independent devices, zero clicks |
+| DRF-1 | PI-controlled polyphase resampler per device link | 24 h soak with two independent devices, zero clicks |
 | DRF-2 | Mixed nominal rates (44.1 kHz and 48 kHz) | Correct pitch, no drift |
 
 ### E-DSP2: Processing additions

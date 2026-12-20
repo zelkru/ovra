@@ -45,3 +45,38 @@ XML presets, system tray, Restart Audio Engine, per-driver buffering.
 | Windows only | Windows and Linux |
 | Default device churn after updates and sleep | Device identity tracking and role management |
 | Separate application for macros | Integrated actions, hotkeys, and MIDI |
+
+## Reference installation (observed 2026-12-20)
+
+This is a real working setup, captured from the running applications and from the
+`VoicemeeterBanana_LastSettings.xml` that Voicemeeter writes to the user's
+Documents folder. Ovra treats it as the acceptance scenario for the MVP.
+
+| Element | Configuration |
+|---|---|
+| Strip 1 "Fifine am8" | USB microphone, gate threshold -30.8 dB (hold 136 ms, release 610 ms), audibility gate 6.4 |
+| Strip 2 "Corsair Void Elite" | Headset microphone, fader +12 dB, gate -37.4 dB, routed to A1 and B1 |
+| Strip 3 | CABLE Output (VB-Audio Virtual Cable), routed to A1 |
+| Virtual strips | Voicemeeter Input and Voicemeeter AUX, routed to A1, EQ flat |
+| A1 | Headset earphone, WDM buffer 256 at 48 kHz |
+| A2, A3 | Unassigned |
+| B1, B2 | Used as virtual microphones by communication and class applications |
+
+The singing chain runs outside Voicemeeter: Cantabile Lite opens the
+"Voicemeeter Insert Virtual ASIO" driver at 256 samples / 48 kHz and routes
+Main Microphone through TAL-Reverb-4 back to the insert outputs. This needs
+three programs, an ASIO bridge, and a fixed buffer, and it mutes the channel
+whenever Cantabile is closed.
+
+Findings that shape Ovra:
+
+- The settings file is complete and machine readable, so Ovra imports it
+  directly (`ovra import-vm`) instead of asking the user to rebuild the console.
+- The same `<Strip index=N>` element appears several times with different
+  attribute sets; an importer must merge them.
+- TAL-Reverb-4 ships CLAP and VST3 builds next to the VST2 DLL. Ovra hosts the
+  CLAP or VST3 build as a strip insert, which removes Cantabile and the ASIO
+  bridge from the chain. VST2 hosting is not planned (ADR 0007).
+- The +12 dB fader on the headset microphone compensates for a low-gain
+  capsule. Ovra's input trim plus the broadcast voice preset covers this
+  without pushing the fader to its limit.

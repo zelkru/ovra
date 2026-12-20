@@ -19,15 +19,18 @@ Legend: ✅ done · 🔶 partial · ⬜ planned
 | Bus EQ | 6 cells | 8-band parametric | M1 | ✅ |
 | Privacy buses | ⬜ | ✅ muted at start | M1 | ✅ |
 | Scene files | XML | TOML, validated, atomic save | M1 | ✅ |
-| Desktop interface | Fixed size | Responsive GPU interface | M2 | ⬜ |
-| Drift compensation | ⬜ | Adaptive resampling | M2 | ⬜ |
-| Low-latency Windows backend | WDM/KS/ASIO | IAudioClient3, exclusive, ASIO | M2, M3 | ⬜ |
-| De-esser, limiter | Limiter only | ✅ | M2 | ⬜ |
-| Snapshots | ⬜ | Named mix recalls | M2 | ⬜ |
+| Undo and redo | ⬜ | Every edit, coalesced per control | M2 | ✅ |
+| Import Voicemeeter settings | n/a | `ovra import-vm` | M2 | ✅ |
+| Latency measurement | ⬜ | `ovra latency` round trip | M1 | ✅ |
+| Desktop interface | Fixed size | Responsive GPU interface | M2 | 🔶 |
+| Drift compensation | ⬜ | Adaptive resampling, mixed 44.1 and 48 kHz | M2 | ✅ |
+| Low-latency Windows backend | WDM/KS/ASIO | IAudioClient3 (2.67 ms on VAIO), exclusive; ASIO later | M2, M3 | 🔶 |
+| De-esser, limiter | Limiter only | De-esser, true-peak lookahead limiter | M2 | ✅ |
+| Snapshots | ⬜ | Named mix recalls | M2 | ✅ |
 | Device hot-plug recovery | Manual restart | Automatic | M3 | ⬜ |
-| Per-application capture | ⬜ | Windows 11 process loopback | M3 | ⬜ |
-| Native PipeWire devices | n/a | ✅ | M3 | ⬜ |
-| Plugin inserts (CLAP, VST3) | Via external host | Native | M4 | ⬜ |
+| Per-application capture | ⬜ | Windows 11 process loopback | M3 | 🔶 |
+| Native PipeWire devices | n/a | Sinks and sources per virtual strip and bus | M3 | ✅ |
+| Plugin inserts (CLAP, VST3) | Via external host | Native, state saved in the scene | M4 | 🔶 |
 | Remote API | DLL | Local IPC, JSON | M4 | ⬜ |
 | MIDI learn | ✅ | ✅ with feedback | M4 | ⬜ |
 | Recorder | Tape deck | Multitrack WAV/FLAC recorder | M4 | ⬜ |

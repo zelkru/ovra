@@ -26,50 +26,130 @@ clock callback (N frames)
 `MAX_BLOCK` is 1024 frames. Larger device callbacks are processed in several
 graph blocks. All buffers are sized at build time.
 
-## Rings and latency budget
+## Device links
 
-Each follower device has one SPSC ring of interleaved stereo `f32` with
-capacity for eight maximum blocks. The clock side keeps at most **three
-blocks** of queued audio per input: anything beyond is trimmed, bounding the
-latency a fast-running input can accumulate. Underruns are filled with silence
-and counted.
+Every device other than the clock device connects through a **link**: an SPSC
+ring of interleaved stereo `f32` (16384 frames) plus a 64-tap polyphase
+windowed-sinc resampler (`ovra_dsp::StereoResampler`, 512 phases,
+Blackman-Harris window, cutoff at 0.92 of the lower Nyquist). Inputs resample
+from the device rate to the clock rate on the writer side; follower outputs
+resample from the clock rate to the device rate on the reader side. A link
+between two devices at the same nominal rate runs the same code at ratio 1.
 
-Counters exposed by `EngineStats`: `callbacks`, `underruns`, `trimmed`.
+The ring fill is held at a target derived from both sides' periods:
 
-## Clock drift (milestone M2)
+```text
+target = need + source_period / 2 + max(need, source_period) / 2 + 16
+```
 
-Independent devices drift by tens of ppm, which at 48 kHz is a slip of one
-sample every few hundred milliseconds. The MVP trims or pads, which is
-inaudible at low drift but can click under sustained drift. M2 replaces this
-with adaptive resampling:
+where `need` is the frames the reader consumes per callback. The reader does
+not start until the ring holds `need + source_period`, so the first callbacks
+never underrun. When the fill exceeds `3 * target + 1024` (for example after a
+device stall) the reader drops the excess in one step and counts it in
+`trimmed`.
 
-1. Each follower link measures ring fill once per block.
-2. A PI controller drives the fill toward a target of 1.5 blocks.
-3. The controller output sets the ratio of a `rubato` asynchronous resampler
-   (`set_resample_ratio_relative`, bounded to ±1%).
-4. Devices at a different nominal rate use the same path with a fixed base ratio.
+`LinkStats` exposes, per link: fill, target, correction in ppm, underruns,
+overflows, trimmed frames, source period, and the latency the link adds in
+milliseconds. Resampler residual is below -80 dB for 44.1 to 48 kHz and below
+-70 dB for 48 to 44.1 kHz.
 
-Virtual devices served by Ovra itself (PipeWire nodes, the Windows driver) are
-clocked by the engine and never need resampling.
+## Clock drift
+
+Independent devices drift by tens to hundreds of ppm. A PI controller per link
+reads the smoothed ring fill (0.4 s time constant) and adjusts the resampler
+ratio around its nominal value:
+
+| Parameter | Value |
+|---|---|
+| Proportional gain | 0.002 per frame of error, normalized to target |
+| Integral gain | 0.0004 |
+| Correction limit | ±0.5% (anti-windup clamps the integrator) |
+
+Simulation tests drive links with +300 ppm and -200 ppm drift and with 44.1 to
+48 kHz conversions in both directions; the fill settles within tolerance with
+no underruns after the start gate. Virtual devices served by Ovra itself
+(PipeWire nodes, the future Windows driver) are clocked by the engine and run
+at ratio 1 with no correction.
+
+## Graph replacement
+
+Structural edits that leave devices unchanged (adding or removing inserts,
+changing routing masks, enabling processors, privacy changes) do not restart
+streams. The control thread builds a complete new `Mixer` from the edited
+scene, sends it to the clock callback over an SPSC ring of `Box<Mixer>`, and
+the callback swaps it in between blocks. The retired graph goes back over a
+second ring (the graveyard) and is dropped on the control thread, so the audio
+thread never frees memory. Meters are re-bound to the new graph at the same
+moment. Edits that change devices, strip or bus count, or engine settings
+restart the engine.
+
+## Session
+
+`ovra_engine::Session` is the single owner of console state for every front
+end (CLI, desktop app, remote API):
+
+- Holds the authoritative `Scene`, its file path, and the running engine.
+- Applies `Command`s to both the scene and the engine, so the saved file always
+  matches what is heard.
+- Keeps an undo and redo history. Continuous edits to the same control within
+  600 ms coalesce into one undo step.
+- Captures and recalls snapshots (mix state only, never devices).
+- Autosaves one second after the last change.
+- Enforces privacy: loading a scene closes every privacy bus, and a privacy bus
+  opens only through `open_privacy_bus`. A plain unmute command is refused.
+- Chooses, per edit, between sending commands, replacing the graph, or
+  restarting the engine.
+- Instantiates plugin inserts through an installed plugin loader.
 
 ## Backends
 
-| Milestone | Windows | Linux |
-|---|---|---|
-| M1 (MVP) | cpal (WASAPI shared) | cpal (PipeWire host) |
-| M2 | `wasapi` crate: IAudioClient3 small periods, MMCSS Pro Audio, exclusive mode per device | Native PipeWire streams with `node.latency` and locked quantum |
-| M3 | Optional ASIO build feature; application loopback strips | JACK fallback |
+All device I/O goes through `ovra-backend`, an object-safe `Backend` trait
+with closure helpers (`BackendExt::open_output`, `open_input`,
+`open_process_loopback`).
 
-The backend abstraction (`ovra-engine::backend`, M2) exposes: enumerate,
-open endpoint with a ring, report clock position, notify hot-plug.
+| Platform | Default backend | Notes |
+|---|---|---|
+| Windows | Native WASAPI (`wasapi` crate) | One thread per stream, MMCSS "Pro Audio" at critical priority, event driven. Shared, shared low-latency (`IAudioClient3`), and exclusive modes. Process loopback capture. |
+| Linux | cpal (ALSA through PipeWire) | Virtual devices are native PipeWire nodes (see [Virtual Devices](virtual-devices.md)). |
+| Any | cpal fallback | Selectable for diagnostics. |
+
+Streams deliver interleaved `f32` at the negotiated rate and channel count,
+which can differ from the request. The engine reads `StreamInfo` on every
+callback, so links and channel mapping follow what the device actually
+opened. Device failures surface as `DeviceLost` events from
+`EngineHandle::poll_events`.
+
+Start order: the clock stream opens first, the graph is built at the rate it
+negotiated, and the graph state is handed to the running callback through a
+one-slot ring. Until then the clock device outputs silence.
 
 ## Latency profiles
 
-| Profile | Windows | Linux | Target round trip |
+| Profile | Windows mode | Behavior |
+|---|---|---|
+| Safe | Shared | System mixer period (10 ms on most devices) |
+| Balanced (default) | Shared low latency | `IAudioClient3` at the engine minimum period; falls back to shared when the device does not support it |
+| Performance | Exclusive | Device minimum period; a device held by another application falls back to shared low latency |
+
+`engine.buffer_frames` overrides the period when non-zero.
+
+Measured on the reference Windows machine (48 kHz, release build):
+
+| Device | Safe | Balanced | Exclusive minimum |
 |---|---|---|---|
-| Safe | Shared, 10 ms period | quantum 256 | under 25 ms |
-| Balanced | IAudioClient3 at the driver minimum | quantum 128 | under 10 ms |
-| Performance | Exclusive or ASIO, 64 to 128 frames | quantum 64, locked | under 5 ms |
+| Voicemeeter VAIO devices | 10.00 ms | 2.67 ms (128 frames) | 2.00 ms (96 frames) |
+| USB and HDMI outputs | 10.00 ms | 10.00 ms (hardware minimum) | 3.00 ms (144 frames) |
+| VB-CABLE | 10.00 ms (441 frames at 44.1 kHz) | 10.00 ms | events every 15.6 ms regardless of period |
+
+A 5-second smoke run with the clock on Voicemeeter Input in the Balanced
+profile ran at about 375 callbacks per second with zero underruns. Long soak
+tests are tracked in the roadmap (QA-3). VB-CABLE
+delivers exclusive-mode events on a 15.6 ms cadence whatever period is
+requested, so it should stay in a shared mode.
+
+The `ovra latency` command measures round-trip latency through any output and
+input pair with a log sweep and cross-correlation. Through VB-CABLE in shared
+mode at 44.1 kHz the median of five runs was 24 ms (range 17 to 26 ms).
 
 ## Device lifecycle and recovery (milestone M3)
 

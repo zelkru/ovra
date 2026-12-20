@@ -10,18 +10,31 @@ Ovra exposes two kinds of virtual device to the operating system:
 Device names follow strip and bus names. A disabled bus is removed from the
 OS, not merely silenced, which makes the privacy guarantee structural.
 
-## Linux: native PipeWire nodes (M3)
+## Linux: native PipeWire nodes
 
-The engine registers one `pw_stream` per virtual device:
+The engine creates nodes through `ovra-vdev` when it starts:
 
-- Virtual inputs: `media.class = Audio/Sink`, `node.virtual = true`.
-- B buses: `media.class = Audio/Source`, low `priority.session` so WirePlumber
-  never selects them as the default microphone.
-- `node.latency` follows the latency profile.
+- Each virtual strip without a device becomes a sink named after the strip
+  ("Ovra System"): `media.class = Audio/Sink`, `node.virtual = true`.
+- Each virtual bus without a device becomes a source named after the bus
+  ("Ovra Stream Mic"): `media.class = Audio/Source/Virtual` with
+  `priority.session` and `priority.driver` set low, so WirePlumber never picks
+  it as the default microphone.
+- Node names are `ovra.<id>`; `node.latency` requests 128 frames.
 
-These nodes are clocked by the engine; no resampling is involved. They exist
-while Ovra runs. A systemd user unit (`ovra --headless`) provides always-on
-devices for users who want them.
+One thread owns the PipeWire main loop. Each node is a `pw_stream` whose
+process callback only moves samples between the node buffer and an SPSC ring,
+and counts xruns. All nodes and the clock device sit in the same PipeWire
+graph and share its driver clock, so no rate correction is needed: sinks are
+read through a link at ratio 1 that absorbs scheduling jitter, and sources are
+written directly, with pushes skipped while more than 1024 frames are queued.
+
+A closed privacy bus has no node. Opening it creates the node; closing it
+removes the node, so applications lose the device instead of hearing silence.
+
+`ovra-vdev` also generates a PipeWire configuration fragment and a systemd
+user unit (`ovra --headless`) for users who want the devices to exist while
+the interface is closed.
 
 ## Windows
 

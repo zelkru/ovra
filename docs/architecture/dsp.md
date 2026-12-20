@@ -60,20 +60,61 @@ Every bus output is clamped to -0.1 dBFS. This is a last line of defense for
 hearing and downstream encoders, not a limiter; M2 adds a true-peak lookahead
 limiter per bus with the clipper retained behind it.
 
+### De-esser
+
+Split-band dynamics on a band-pass sidechain (default 6.5 kHz, Q 1.4). Above
+the threshold, a peaking cut at the same frequency reduces sibilance by up to
+`max_reduction_db`; wideband mode applies the reduction to the full signal
+instead. Attack and release are independent and the cut is smoothed per sample.
+
+### Limiter
+
+Lookahead true-peak limiter with a 1.5 ms delay line (72 samples at 48 kHz).
+Inter-sample peaks are estimated by oversampled interpolation, gain follows
+the minimum required across the lookahead window with instant attack and
+one-pole release, so the output stays under the ceiling. The limiter reports its latency
+for delay compensation.
+
+### Delay line
+
+Fixed-capacity stereo delay used for limiter lookahead, bus alignment, and
+plugin delay compensation. Zero allocation after construction.
+
+### Resampler
+
+Polyphase windowed-sinc, 64 taps and 512 phases, used by device links. See
+[Audio Engine](audio-engine.md#device-links).
+
 ## Planned processors
 
 | Processor | Milestone | Notes |
 |---|---|---|
-| De-esser | M2 | Split-band compressor on a 4 to 9 kHz sidechain |
-| Bus limiter | M2 | Lookahead 1.5 ms, true-peak aware |
 | Noise suppression | M3 | RNNoise-class model, opt-in per strip |
-| Delay line | M2 | Per-bus alignment and plugin delay compensation |
-| "Amount" macro | M2 | One knob that scales a preset chain |
+| "Amount" macro | M3 | One knob that scales a preset chain |
+| True-peak metering | M3 | 4x oversampled peak detection on buses |
+
+## Performance
+
+Release build, one 256-frame stereo block, measured with `criterion`
+(`cargo bench -p ovra-dsp --bench dsp`):
+
+| Processor | ns per block | Share of a 5.33 ms block |
+|---|---|---|
+| Biquad | 1,600 | 0.03% |
+| 5-band EQ | 15,700 | 0.29% |
+| Compressor | 7,100 | 0.13% |
+| Gate | 850 | 0.02% |
+| De-esser | 8,800 | 0.17% |
+| Limiter | 11,500 | 0.22% |
+| Delay | 430 | 0.01% |
+| Resampler | 22,000 | 0.41% |
+
+A full voice strip (gate, 8-band EQ, compressor, de-esser, limiter) costs well
+under 1% of one core per block.
 
 ## Verification
 
 Every processor has unit tests that check its analytic behavior: filter gain at
 the design frequency, compressor steady-state reduction against the transfer
 curve, gate open and close behavior, smoother convergence time, and meter
-accuracy on a full-scale sine. Benchmarks (`criterion`, M2) track cost per
-sample for each processor and fail CI on regressions above 10%.
+accuracy on a full-scale sine. Benchmarks track cost per block for each processor; see Performance above.
