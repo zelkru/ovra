@@ -31,8 +31,7 @@ git switch --no-track -c feature/mic-monitoring origin/develop
   `fix(audio): bound the microphone queue at startup`. Omit co-author
   trailers. Inspect staged paths, patches and outgoing commits before
   publishing. Keep local tooling, private notes and build artifacts out of Git.
-- Push coherent, tested checkpoints to the topic branch. Open the feature
-  pull request against `develop`. Include observed behavior, test results,
+- Push coherent, tested checkpoints to the topic branch. Target feature pull requests at `develop`. Include observed behavior, test results,
   outstanding risks and any dependencies on other changes.
 - When `develop` advances, review the incoming diff and merge the latest
   `origin/develop` into the topic branch where necessary. Resolve conflicts

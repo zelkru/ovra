@@ -57,7 +57,7 @@ CLAP/VST3 hosting implemented ahead of schedule.
 In order. Each item references a roadmap task.
 
 **Read [product/user-requirements.md](../product/user-requirements.md) first.** It
-lists what the reference user asked for (Simple mode, presets, hear myself,
+lists what the reference user asked for (Voice view, presets, hear myself,
 limiter, any number of outputs, installer and autostart) and overrides
 feature breadth.
 
@@ -166,3 +166,20 @@ feature breadth.
   that load external plugins and the live PipeWire test require lab setup.
 - Continue from the newest verified feature or develop revision in Git.
   Check the [decision log](decisions.md) before changing routing or tuning.
+
+### 2026-12-20: Tray session and Windows packaging
+
+- The feature/ci-baseline checkpoint passed the hosted Windows and Ubuntu
+  matrix at `417691f`. The next branch, `feature/tray-session`, starts there.
+- Moved session maintenance out of rendering so that edits can autosave
+  after the window hides. The view picker now remembers Mixer too. Regression
+  coverage includes closing vs quitting without rendering, old preferences,
+  the first hardware input and a custom clock bus.
+- The Windows job on develop produces an unsigned [desktop bundle](../development/windows-bundle.md)
+  with the scanner and CLI. Use a successful run that matches the target
+  commit. The feature and main jobs run the checks without uploading a bundle.
+- To verify on hardware, change gain in a disposable scene, close immediately,
+  wait two seconds and inspect the saved gain before reopening. Check that
+  Open restores the window, Quit exits and a restart recalls the selected
+  view. Check CPU independently with the window hidden. No new local
+  hardware measurements were taken for this follow-up.

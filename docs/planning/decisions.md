@@ -5,6 +5,8 @@ record in [`docs/adr/`](../adr/) and a one-line entry here.
 
 | Date | Decision | Why | Link |
 |---|---|---|---|
+| 2026-12-20 | Service the session during logic-only updates | Hidden windows skip painting. Autosave and device event processing must continue after closing to the tray. | [Desktop views](../architecture/user-interface.md#desktop-views) |
+| 2026-12-20 | Produce a revision-specific unsigned Windows bundle on develop | Keep compiler and linker load off the recording workstation and include the scanner beside the app. | [Windows bundle](../development/windows-bundle.md) |
 | 2026-12-20 | Integrate topic branches into develop before promoting main | Isolate work in progress and validate integrated changes on Windows and Linux | [Branching](../development/branching.md) |
 | 2026-12-20 | Compact Voice view and Ash colors | Keep monitoring controls visible without exposing every channel. Preserve the full mixer and advanced tools. | [Interface](../architecture/user-interface.md) |
 | 2026-12-20 | Close to the Windows notification area only if the icon exists | Keep audio alive and preserve an accessible exit if tray initialization fails | [Desktop views](../architecture/user-interface.md#desktop-views) |
