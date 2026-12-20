@@ -39,7 +39,7 @@ mod plugins;
 mod session;
 
 pub use clock::EngineStats;
-pub use devices::{list_devices, DeviceDirection, DeviceInfo};
+pub use devices::{is_virtual_cable, list_devices, DeviceDirection, DeviceInfo};
 pub use link::LinkStats;
 pub use ovra_backend::StreamInfo as DeviceStreamInfo;
 pub use ovra_graph::SlotOwner;
@@ -352,14 +352,14 @@ pub fn start_with(
     // Inputs: every strip whose device resolves. The first hardware strip
     // without an explicit device uses the system default input.
     let mut inputs = Vec::new();
-    let mut default_input_used = false;
+    let first_hardware = scene
+        .strips
+        .iter()
+        .position(|s| s.kind == StripKind::Hardware);
     for (index, strip) in scene.strips.iter().enumerate() {
         let query = match &strip.device {
             Some(d) => Some(d.name.as_str()),
-            None if strip.kind == StripKind::Hardware && !default_input_used => {
-                default_input_used = true;
-                None
-            }
+            None if Some(index) == first_hardware => None,
             None => continue,
         };
         let dev = match devices::find(backend.as_ref(), DeviceDirection::Input, query) {
@@ -373,7 +373,10 @@ pub fn start_with(
         };
         let input = strip.input;
         let opened = open_retrying(&dev, mode, period, true, |config| {
-            let (mut writer, reader) = link::link(config.sample_rate, sample_rate);
+            let (mut writer, mut reader) = link::link(config.sample_rate, sample_rate);
+            if mode != ShareMode::Shared && strip.kind == StripKind::Hardware {
+                reader.enable_monitoring();
+            }
             let stats = writer.stats().clone();
             let stream = backend
                 .open_input(Some(&dev.id), config, move |data: &mut [f32], info| {

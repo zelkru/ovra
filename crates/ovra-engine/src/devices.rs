@@ -84,3 +84,36 @@ pub(crate) fn find(
     }
     partial.ok_or_else(|| EngineError::Device(format!("device not found: {query}")))
 }
+
+/// True for devices that are virtual cables or another mixer's endpoints,
+/// recognized by name.
+pub fn is_virtual_cable(name: &str) -> bool {
+    let n = name.to_lowercase();
+    [
+        "voicemeeter",
+        "vb-audio",
+        "cable input",
+        "cable output",
+        "vaio",
+        "virtual audio cable",
+    ]
+    .iter()
+    .any(|k| n.contains(k))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_virtual_cable;
+
+    #[test]
+    fn recognizes_virtual_cables() {
+        assert!(is_virtual_cable(
+            "Voicemeeter Out B1 (VB-Audio Voicemeeter VAIO)"
+        ));
+        assert!(is_virtual_cable("CABLE Output (VB-Audio Virtual Cable)"));
+        assert!(!is_virtual_cable("Microphone (fifine Microphone)"));
+        assert!(!is_virtual_cable(
+            "Headset Earphone (CORSAIR VOID ELITE Wireless Gaming Dongle)"
+        ));
+    }
+}

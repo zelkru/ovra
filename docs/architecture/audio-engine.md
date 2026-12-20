@@ -36,17 +36,28 @@ from the device rate to the clock rate on the writer side; follower outputs
 resample from the clock rate to the device rate on the reader side. A link
 between two devices at the same nominal rate runs the same code at ratio 1.
 
-The ring fill is held at a target derived from both sides' periods:
+The ring target is measured in source frames. The reader consumes
+`need` frames per callback.
 
 ```text
-target = need + source_period / 2 + max(need, source_period) / 2 + 16
+reserve = max(need, source_period) / 2
+target = need + source_period / 2 + reserve + 16
 ```
 
-where `need` is the frames the reader consumes per callback. The reader does
-not start until the ring holds `need + source_period`, so the first callbacks
-never underrun. When the fill exceeds `3 * target + 1024` (for example after a
-device stall) the reader drops the excess in one step and counts it in
-`trimmed`.
+Balanced and Performance cap the hardware input reserve at 2 ms when a source packet spans at least 1.5 output blocks. This cap lasts until
+the first underrun. The reader waits for `need + source_period` frames
+and trims stale microphone audio before the first read. When source packets
+are larger than output blocks, trimming preserves at least one packet plus
+one read. For 480 input frames and 128 output frames the initial floor is
+608 frames. Four immediate reads need 512 frames, more than the 480-frame
+steady target. Matched 480-frame callbacks retain the full 976-frame target
+because independent clocks can slip a whole packet.
+All links trim excess audio when the queue exceeds `3 * target + 1024`.
+
+In WASAPI shared low-latency mode, Ovra queues one render period plus the
+larger of half a period or 2 ms, capped at the endpoint capacity. A 480-frame
+period at 48 kHz therefore targets 720 queued frames when capacity allows.
+These queue sizes exclude hardware, driver and plugin delay.
 
 `LinkStats` exposes, per link: fill, target, correction in ppm, underruns,
 overflows, trimmed frames, source period, and the latency the link adds in

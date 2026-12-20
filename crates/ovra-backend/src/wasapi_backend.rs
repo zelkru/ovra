@@ -481,6 +481,19 @@ fn spawn(source: Source, cfg: StreamConfig, role: Role) -> Result<Stream, Backen
     Ok(Stream::new(info, err_rx, Box::new(guard)))
 }
 
+/// WASAPI reports capacity, not how much audio must remain queued.
+/// In low-latency mode leave half a period of scheduling headroom, with
+/// at least 2 ms on short periods. Other modes keep their full buffer.
+fn render_frames(info: StreamInfo, available: usize) -> usize {
+    let capacity = info.buffer_frames as usize;
+    let period = info.period_frames as usize;
+    if info.mode != ShareMode::SharedLowLatency || period == 0 {
+        return available;
+    }
+    let target = period + (period / 2).max(info.sample_rate as usize / 500);
+    available.saturating_sub(capacity.saturating_sub(target))
+}
+
 /// Everything the loop needs, prepared before `ready` is reported.
 fn run(
     o: Opened,
@@ -522,7 +535,7 @@ fn run(
     // Render streams must be primed before start: write silence.
     if let Io::Render(r) = &io {
         let avail = client.get_available_space_in_frames().unwrap_or(0) as usize;
-        let n = avail.min(cap_frames);
+        let n = render_frames(info, avail).min(cap_frames);
         if n > 0 {
             if let Err(e) = r.write_to_device(&bytes[..n * block], None) {
                 let _ = ready_tx.send(Err(map_err(e)));
@@ -557,7 +570,7 @@ fn run(
                         break;
                     }
                 };
-                let frames = avail.min(cap_frames);
+                let frames = render_frames(info, avail).min(cap_frames);
                 if frames == 0 {
                     continue;
                 }
@@ -708,5 +721,31 @@ impl Backend for WasapiBackend {
             config,
             Role::Capture(callback),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn low_latency_render_fills_only_to_the_target_padding() {
+        let mut info = StreamInfo {
+            backend: BackendKind::Wasapi,
+            sample_rate: 48_000,
+            channels: 2,
+            period_frames: 480,
+            buffer_frames: 1056,
+            latency_frames: 0,
+            mode: ShareMode::SharedLowLatency,
+            fell_back: false,
+        };
+        assert_eq!(render_frames(info, 1056), 720);
+        assert_eq!(render_frames(info, 816), 480);
+        assert_eq!(render_frames(info, 200), 0);
+        info.mode = ShareMode::Shared;
+        assert_eq!(render_frames(info, 1056), 1056);
+        info.mode = ShareMode::Exclusive;
+        assert_eq!(render_frames(info, 480), 480);
     }
 }

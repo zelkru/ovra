@@ -59,6 +59,7 @@ pub fn link(source_rate: u32, target_rate: u32) -> (LinkWriter, LinkReader) {
             resampler: StereoResampler::new(source_rate as f64, target_rate as f64),
             controller: DriftController::new(),
             target_rate: target_rate as f64,
+            monitor: false,
             started: false,
             stats,
         },
@@ -76,6 +77,7 @@ pub fn reader_from_ring(ring: Consumer<f32>, rate: u32, source_period: u32) -> L
         resampler: StereoResampler::new(rate as f64, rate as f64),
         controller: DriftController::new(),
         target_rate: rate as f64,
+        monitor: false,
         started: false,
         stats,
     }
@@ -127,11 +129,18 @@ pub struct LinkReader {
     resampler: StereoResampler,
     controller: DriftController,
     target_rate: f64,
+    monitor: bool,
     started: bool,
     stats: Arc<LinkStats>,
 }
 
 impl LinkReader {
+    /// Limit the jitter reserve on live hardware inputs. A missed deadline
+    /// restores the full margin for the rest of the session.
+    pub(crate) fn enable_monitoring(&mut self) {
+        self.monitor = true;
+    }
+
     pub fn stats(&self) -> &Arc<LinkStats> {
         &self.stats
     }
@@ -144,9 +153,18 @@ impl LinkReader {
         let source_period = self.stats.source_period.load(Ordering::Relaxed) as f64;
         let fill = (self.ring.slots() / 2) as f64;
 
-        // Hold silence until the first full source period has arrived, so
-        // the controller starts from a meaningful fill level.
-        if !self.started {
+        // Writes arrive in packets. Cover the destination read, half a
+        // source packet on average, and a scheduling reserve. Limit that
+        // reserve to 2 ms on long-period microphone streams.
+        let mut margin = 0.5 * need.max(source_period);
+        // Near equal cadences can slip a whole packet as crystals drift.
+        // Keep the full reserve unless the output wakes substantially faster.
+        if self.monitor && source_period >= 1.5 * need {
+            margin = margin.min(0.002 * self.target_rate * step);
+        }
+        let target = need + 0.5 * source_period + margin + 16.0;
+        let starting = !self.started;
+        if starting {
             if fill < need + source_period.max(1.0) {
                 l[..frames].fill(0.0);
                 r[..frames].fill(0.0);
@@ -155,13 +173,16 @@ impl LinkReader {
             self.started = true;
         }
 
-        // Mean fill must cover one destination block plus half a source
-        // period (the sawtooth of bursty writes), plus a jitter margin.
-        let target = need + 0.5 * source_period + 0.5 * need.max(source_period) + 16.0;
-
-        // Emergency trim: something stalled and latency ballooned.
-        if fill > target * 3.0 + 1024.0 {
-            let drop = ((fill - target) as usize) * 2;
+        // A large input packet may have arrived just before this read.
+        // Keep enough for every read until the next packet, even when the
+        // long-term mean target is smaller (e.g. 480 in, 128 out).
+        let trim_to = if self.monitor && source_period > need {
+            target.max(need + source_period)
+        } else {
+            target
+        };
+        if (starting && self.monitor && fill > trim_to) || fill > target * 3.0 + 1024.0 {
+            let drop = ((fill - trim_to) as usize) * 2;
             if let Ok(chunk) = self.ring.read_chunk(drop) {
                 chunk.commit_all();
             }
@@ -209,6 +230,7 @@ impl LinkReader {
                 .process(&mut l[..frames], &mut r[..frames], || None),
         };
         if missing > 0 {
+            self.monitor = false;
             self.stats
                 .underruns
                 .fetch_add(missing as u64, Ordering::Relaxed);
@@ -281,6 +303,43 @@ impl DriftController {
 mod tests {
     use super::*;
 
+    #[test]
+    fn live_input_covers_short_reads_between_large_packets() {
+        let (mut w, mut r) = link(48_000, 48_000);
+        r.enable_monitoring();
+        let (mut l, mut right) = ([0.0; 128], [0.0; 128]);
+        for _ in 0..2 {
+            w.write(480, |_| (0.25, 0.25));
+        }
+        for _ in 0..4 {
+            r.read(&mut l, &mut right);
+            assert!((l[127] - 0.25).abs() < 0.001);
+        }
+        assert_eq!(r.stats.underruns.load(Ordering::Relaxed), 0);
+        assert_eq!(r.stats.trimmed.load(Ordering::Relaxed), 960 - 608);
+    }
+
+    #[test]
+    fn live_input_limits_startup_backlog_and_recovers_after_a_stall() {
+        let (mut w, mut r) = link(48_000, 48_000);
+        r.enable_monitoring();
+        let (mut l, mut right) = ([0.0; 480], [0.0; 480]);
+        w.write(4800, |_| (0.0, 0.0));
+        for _ in 0..2 {
+            w.write(480, |_| (0.5, -0.5));
+        }
+        r.read(&mut l, &mut right);
+        assert!((l[479] - 0.5).abs() < 0.001);
+        assert_eq!(r.stats.fill.load(Ordering::Relaxed), 976);
+        assert_eq!(r.stats.trimmed.load(Ordering::Relaxed), 5760 - 976);
+        r.read(&mut l, &mut right);
+        r.read(&mut l, &mut right);
+        assert!(r.stats.underruns.load(Ordering::Relaxed) > 0);
+        w.write(480, |_| (0.5, -0.5));
+        r.read(&mut l, &mut right);
+        assert_eq!(r.stats.target.load(Ordering::Relaxed), 976);
+    }
+
     /// Simulates a writer and a reader on independent clocks and returns the
     /// link statistics after `seconds` of simulated time.
     fn simulate(
@@ -290,8 +349,12 @@ mod tests {
         target_rate: f64,
         target_period: usize,
         seconds: f64,
+        monitor: bool,
     ) -> Arc<LinkStats> {
         let (mut w, mut r) = link(nominal_source, target_rate.round() as u32);
+        if monitor {
+            r.enable_monitoring();
+        }
         // Nominal rates are what the devices report; `source_rate` carries the
         // simulated crystal error.
         let mut t_src = 0.0;
@@ -339,9 +402,19 @@ mod tests {
     }
 
     #[test]
+    fn microphone_to_short_output_tracks_both_drift_directions() {
+        for ratio in [0.9999, 1.0001] {
+            let stats = simulate(48_000, 48_000.0 * ratio, 480, 48_000.0, 128, 120.0, true);
+            assert_eq!(stats.target.load(Ordering::Relaxed), 480);
+            assert_eq!(stats.underruns.load(Ordering::Relaxed), 0);
+            assert_eq!(stats.overflows.load(Ordering::Relaxed), 0);
+        }
+    }
+
+    #[test]
     fn absorbs_fast_source_drift() {
         // Source crystal runs 300 ppm fast.
-        let s = simulate(48_000, 48_000.0 * 1.000_3, 480, 48_000.0, 256, 120.0);
+        let s = simulate(48_000, 48_000.0 * 1.000_3, 480, 48_000.0, 256, 120.0, false);
         assert_converged(&s);
         let ppm = s.correction_ppm.load(Ordering::Relaxed);
         assert!((ppm - 300).abs() < 60, "correction {ppm} ppm");
@@ -349,7 +422,7 @@ mod tests {
 
     #[test]
     fn absorbs_slow_source_drift() {
-        let s = simulate(48_000, 48_000.0 * 0.999_8, 441, 48_000.0, 512, 120.0);
+        let s = simulate(48_000, 48_000.0 * 0.999_8, 441, 48_000.0, 512, 120.0, false);
         assert_converged(&s);
         let ppm = s.correction_ppm.load(Ordering::Relaxed);
         assert!((ppm + 200).abs() < 60, "correction {ppm} ppm");
@@ -357,13 +430,13 @@ mod tests {
 
     #[test]
     fn bridges_44k1_to_48k() {
-        let s = simulate(44_100, 44_100.0, 441, 48_000.0, 480, 60.0);
+        let s = simulate(44_100, 44_100.0, 441, 48_000.0, 480, 60.0, false);
         assert_converged(&s);
     }
 
     #[test]
     fn bridges_48k_to_44k1() {
-        let s = simulate(48_000, 48_000.0, 480, 44_100.0, 441, 60.0);
+        let s = simulate(48_000, 48_000.0, 480, 44_100.0, 441, 60.0, false);
         assert_converged(&s);
     }
 }
