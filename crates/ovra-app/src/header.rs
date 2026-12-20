@@ -4,7 +4,7 @@
 use egui::{pos2, vec2, Align, Align2, Layout, RichText, Sense, Stroke, TextEdit, Ui};
 use ovra_engine::{EngineHandle, LinkRole};
 use ovra_scene::LatencyProfile;
-use ovra_ui::tokens::{color, font, radius};
+use ovra_ui::tokens::{color, font};
 use ovra_ui::{privacy_badge, toggle};
 use std::sync::atomic::Ordering;
 
@@ -190,17 +190,14 @@ pub fn header(
                 );
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                view_picker(
-                    ui,
-                    cx,
-                    if mini {
-                        View::Mini
-                    } else if state.mixer {
-                        View::Mixer
-                    } else {
-                        View::Voice
-                    },
-                );
+                let view = if mini {
+                    View::Mini
+                } else if cx.mixer {
+                    View::Mixer
+                } else {
+                    View::Voice
+                };
+                view_picker(ui, cx, view);
                 for b in cx.scene.buses.iter().filter(|b| b.privacy && !b.mute) {
                     privacy_badge(ui, &b.id, true);
                 }
@@ -346,7 +343,6 @@ pub fn header(
             }
         });
     });
-    let _ = radius::PANEL;
 }
 
 fn view_picker(ui: &mut Ui, cx: &mut Ctx, current: View) {

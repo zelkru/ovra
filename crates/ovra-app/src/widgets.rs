@@ -37,7 +37,6 @@ impl Devices {
 /// Interface-only state that never reaches the scene.
 #[derive(Debug, Default)]
 pub struct UiState {
-    pub mixer: bool,
     pub selection: Selection,
     pub drawer_open: bool,
     pub eq_sel: usize,
@@ -60,6 +59,7 @@ pub struct Ctx<'a> {
     pub devices: &'a Devices,
     pub bp: Breakpoint,
     pub advanced: bool,
+    pub mixer: bool,
     pub presets: &'a std::collections::BTreeMap<String, String>,
     pub actions: Vec<Action>,
 }
@@ -245,6 +245,18 @@ pub fn panel<R>(ui: &mut Ui, selected: bool, add: impl FnOnce(&mut Ui) -> R) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_first_hardware_input_and_clock_output_use_system_defaults() {
+        let mut scene = Scene::default_console();
+        scene.engine.clock_bus = Some("A2".into());
+        assert_eq!(device_fallback(&scene, Target::Strip(0)), "System default");
+        assert_eq!(device_fallback(&scene, Target::Strip(1)), "Unassigned");
+        assert_eq!(device_fallback(&scene, Target::Strip(3)), "Automatic");
+        assert_eq!(device_fallback(&scene, Target::Bus(0)), "Unassigned");
+        assert_eq!(device_fallback(&scene, Target::Bus(1)), "System default");
+        assert_eq!(device_fallback(&scene, Target::Bus(3)), "Automatic");
+    }
 
     #[test]
     fn truncates_with_an_ellipsis() {

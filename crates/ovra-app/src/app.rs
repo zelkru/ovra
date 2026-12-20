@@ -334,7 +334,7 @@ impl OvraApp {
                 Action::SetView(view) => {
                     self.settings.mini = view == View::Mini;
                     self.settings.advanced = view == View::Advanced;
-                    self.state.mixer = view == View::Mixer;
+                    self.settings.mixer = view == View::Mixer;
                     if !self.settings.advanced {
                         self.state.drawer_open = false;
                     }
@@ -480,14 +480,20 @@ impl eframe::App for OvraApp {
         ]
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        let ctx = ui.ctx().clone();
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // eframe skips painting hidden windows. Keep autosave, graph
+        // retirement and device events independent of meter redraws.
         #[cfg(windows)]
         if let Some(tray) = &self.tray {
-            tray.update(&ctx);
+            tray.update(ctx);
         }
+        self.handle_events(ctx);
+        ctx.request_repaint_after(Duration::from_millis(250));
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
         let dt = ctx.input(|i| i.stable_dt).clamp(0.001, 0.1);
-        self.handle_events(&ctx);
         let mut meters_active = self.meters.update(&self.session, dt);
         self.sync_window(&ctx);
 
@@ -508,6 +514,7 @@ impl eframe::App for OvraApp {
             devices: &self.devices,
             bp,
             advanced: self.settings.advanced,
+            mixer: self.settings.mixer,
             presets: &self.settings.presets,
             actions,
         };
@@ -591,7 +598,7 @@ impl eframe::App for OvraApp {
             .show(ui, |ui| {
                 if mini {
                     mini_row(ui, &mut cx, meters);
-                } else if !advanced && !state.mixer {
+                } else if !advanced && !cx.mixer {
                     crate::monitor::surface(ui, &mut cx, meters);
                 } else if !advanced {
                     simple_surface(ui, &mut cx, state, meters);
@@ -639,8 +646,6 @@ impl eframe::App for OvraApp {
         meters_active |= self.toasts.is_active();
         if meters_active {
             ctx.request_repaint();
-        } else {
-            ctx.request_repaint_after(Duration::from_millis(250));
         }
     }
 

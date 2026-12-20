@@ -11,7 +11,8 @@ pub struct Settings {
     pub height: f32,
     pub zoom: f32,
     pub mini: bool,
-    /// Advanced mode shows EQ, dynamics, and insert details. Simple is the default.
+    /// Mixer and Advanced are opt-in views. Older files default to Voice.
+    pub mixer: bool,
     pub advanced: bool,
     /// Last voice preset applied per strip id (for display only).
     pub presets: std::collections::BTreeMap<String, String>,
@@ -24,6 +25,7 @@ impl Default for Settings {
             height: 380.0,
             zoom: 1.0,
             mini: false,
+            mixer: false,
             advanced: false,
             presets: Default::default(),
         }
@@ -52,7 +54,7 @@ impl Settings {
             .and_then(|t| toml::from_str(&t).ok())
             .unwrap_or_default();
         // The original full console opened at 1360 x 820.
-        if !s.advanced && (s.width, s.height) == (1360.0, 820.0) {
+        if !s.advanced && !s.mixer && (s.width, s.height) == (1360.0, 820.0) {
             (s.width, s.height) = (560.0, 380.0);
         }
         s.width = s.width.clamp(480.0, 7680.0);
@@ -80,6 +82,7 @@ mod tests {
             height: 700.0,
             zoom: 1.25,
             mini: true,
+            mixer: false,
             advanced: true,
             presets: Default::default(),
         };
@@ -94,5 +97,7 @@ mod tests {
         let s: Settings = toml::from_str("zoom = 1.5").unwrap();
         assert_eq!(s.zoom, 1.5);
         assert_eq!(s.width, Settings::default().width);
+        assert!(!s.mixer);
+        assert!(!s.advanced);
     }
 }

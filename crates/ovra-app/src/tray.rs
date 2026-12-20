@@ -77,11 +77,40 @@ impl Tray {
     }
 
     pub fn update(&self, ctx: &egui::Context) {
-        if self.quitting.load(Ordering::Acquire) {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-        } else if ctx.input(|i| i.viewport().close_requested()) {
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
-        }
+        handle_close(ctx, self.quitting.load(Ordering::Acquire));
+    }
+}
+
+fn handle_close(ctx: &egui::Context, quitting: bool) {
+    if quitting {
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+    } else if ctx.input(|i| i.viewport().close_requested()) {
+        ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use egui::{Context, RawInput, ViewportCommand, ViewportEvent, ViewportId};
+
+    #[test]
+    fn close_hides_but_explicit_quit_takes_priority_without_painting() {
+        let ctx = Context::default();
+        let mut input = RawInput::default();
+        input
+            .viewports
+            .get_mut(&ViewportId::ROOT)
+            .unwrap()
+            .events
+            .push(ViewportEvent::Close);
+        let hide = ctx.run_logic(&input, |ctx| super::handle_close(ctx, false));
+        let commands = &hide.viewport_commands[&ViewportId::ROOT];
+        assert!(commands.contains(&ViewportCommand::CancelClose));
+        assert!(commands.contains(&ViewportCommand::Visible(false)));
+        let quit = ctx.run_logic(&input, |ctx| super::handle_close(ctx, true));
+        let commands = &quit.viewport_commands[&ViewportId::ROOT];
+        assert!(commands.contains(&ViewportCommand::Close));
+        assert!(!commands.contains(&ViewportCommand::CancelClose));
     }
 }

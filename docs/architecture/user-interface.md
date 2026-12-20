@@ -49,7 +49,13 @@ shows routing and voice controls for individual channels. Mini stays on top.
 
 On Windows the notification icon owns the Open and Quit commands. Closing
 the main window hides it while audio continues. If the icon cannot be
-created, closing the window exits normally.
+created, closing the window exits normally. Session maintenance runs in
+the eframe logic callback. It schedules a wake every 250 ms even without
+a paint pass, so pending saves, retired audio graphs and device events
+are serviced while hidden. Active meter redraws are confined to the UI.
+The selected view is saved in the per-user preferences. Files written
+before the Mixer preference existed default to Voice unless they select
+Advanced or Mini.
 
 ## Advanced layout
 

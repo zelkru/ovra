@@ -8,7 +8,7 @@ breadth. Recorded 2026-12-20.
 
 | Id | Requirement | Status |
 |---|---|---|
-| UX-1 | **Voice by default** with Mixer, Advanced and Mini in a view picker. Voice hides EQ curves, dynamics knobs, insert details, bus EQ, and snapshots. | Implemented. Advanced and Mini persist across restarts. |
+| UX-1 | **Voice by default** with Mixer, Advanced and Mini in a view picker. Voice hides EQ curves, dynamics knobs, insert details, bus EQ, and snapshots. | Implemented. All four views persist across restarts. |
 | UX-2 | Plain language everywhere ("Hear myself", "Headphones", "Class mic (private)"). | In progress |
 | UX-3 | **Voice presets** with one-line descriptions. Default for the user's microphone: "Fifine AM8 podcaster", a warm bass boost that stays clean, broadcast style but not exaggerated. | [Catalog and pickers implemented](../architecture/voice-presets.md) |
 | UX-4 | **Hear myself** (self monitoring) prominent, **on by default**, with near-zero delay. The user always listens to their own voice to know the microphone is live and which one is in use. Mute must be unmistakable. | First-run routing and toggle implemented. End-to-end delay remains unverified. |
@@ -32,7 +32,7 @@ breadth. Recorded 2026-12-20.
 | Id | Requirement | Status |
 |---|---|---|
 | DEL-1 | Starts automatically with Windows and works on boot without intervention. | Planned (UI-8) |
-| DEL-2 | Release as an `.exe` installer and a portable build. | Planned (REL-1) |
+| DEL-2 | Release as an `.exe` installer and a portable build. | Windows development bundle in CI. Installer pending (REL-1). |
 | DEL-3 | Full replacement: Voicemeeter can be uninstalled. | Goal of v1 |
 | DEL-4 | Must not break Corsair iCUE headset presets (Voicemeeter makes them disappear). Ovra opens the headset in shared mode by default, which leaves the Windows endpoint and its effects untouched; to be verified on the reference machine. | To verify |
 
