@@ -6,7 +6,7 @@ contributor or automated agent. Read it top to bottom, then continue with
 
 ## How to resume
 
-1. Read [00-master-brief.md](../00-master-brief.md) (intent and non-negotiables).
+1. Check [branching and integration](../development/branching.md), then read [00-master-brief.md](../00-master-brief.md) (intent and non-negotiables).
 2. Read this file (state, next actions, open questions).
 3. Skim [roadmap.md](roadmap.md) for task definitions and acceptance criteria.
 4. Set up the toolchain: [development/building.md](../development/building.md).
@@ -28,14 +28,14 @@ CLAP/VST3 hosting implemented ahead of schedule.
 | `ovra-scene` | Model, validation, TOML, atomic save, default console (B2 privacy), snapshots, insert slots (built-in and plugin, with state), Voicemeeter Banana importer. 26 tests. |
 | `ovra-control` | Commands, events, scene and snapshot recall command lists. 8 tests. |
 | `ovra-graph` | Mixer with routing mask, solo, mute ramps, privacy, safety clip, insert chains, plugin requests, graph rebuild options. 12 tests. |
-| `ovra-backend` | Native WASAPI (shared, `IAudioClient3` low latency, exclusive, process loopback, MMCSS) and cpal fallback. 14 tests; probe example. |
-| `ovra-engine` | Backend streams, clock device runs graph, drift-compensated device links, graph hot swap with graveyard, `Session` (undo, snapshots, autosave, privacy enforcement), plugin host with state capture, PipeWire virtual nodes on Linux. 14 tests plus 1 ignored real-plugin test. |
-| `ovra-plugin` | CLAP and VST3 hosting, file description, out-of-process scanner, cache, blocklist. Verified with TAL-Reverb-4 in both formats. 35 tests. Editor windows in progress. |
+| `ovra-backend` | Native WASAPI (shared, `IAudioClient3` low latency, exclusive, process loopback, MMCSS) and cpal fallback. WASAPI padding tests and a device probe. |
+| `ovra-engine` | Backend streams, clock device runs graph, drift-compensated device links, graph hot swap with graveyard, `Session` (undo, snapshots, autosave, privacy enforcement), plugin host with state capture, PipeWire virtual nodes on Linux. Includes drift and startup regression tests. |
+| `ovra-plugin` | CLAP and VST3 hosting, file description, out-of-process scanner, cache, blocklist. Verified with TAL-Reverb-4 in both formats. 35 tests. Windows editors implemented, other platforms report unsupported. |
 | `ovra-vdev` | PipeWire sink and source nodes, rename, removal, config and systemd unit generators. Verified against a real PipeWire daemon in a container. 7 tests. |
 | `ovra-cli` | `devices`, `init`, `check`, `run`, `latency`, `import-vm`. 6 tests. |
-| `ovra-ui`, `ovra-app` | egui desktop interface on `Session`: in progress. |
+| `ovra-ui`, `ovra-app` | Voice, Mixer, Advanced and Mini views, Ash theme, monitoring controls and Windows tray. |
 | Docs | Architecture, research, ADRs, roadmap, this log; reference installation recorded. |
-| CI | fmt, clippy `-D warnings`, tests on Windows and Ubuntu. |
+| CI | Format, strict Clippy and tests on Windows and Ubuntu for feature branches, develop and main. |
 
 ### Task checklist
 
@@ -61,18 +61,20 @@ lists what the reference user asked for (Simple mode, presets, hear myself,
 limiter, any number of outputs, installer and autostart) and overrides
 feature breadth.
 
-0. [ ] **UX-1 to UX-7** Simple and Advanced modes, preset picker, hear myself,
-   limiter chip. `Scene::starter_console()` for first launch: mic with the
-   "fifine-am8-podcaster" preset, routed to A1 (hear myself) and B1.
-0. [ ] **CON-1** Add and remove outputs and inputs from the interface.
-1. [ ] **UI-1 to UI-9** Integrate the desktop interface, run it against the
-   reference installation, and capture screenshots for the docs.
-2. [ ] **PLG-4** Native editor windows; "Edit" on a plugin slot opens it.
-3. [ ] **REC-1** Rebuild streams after `DeviceLost`; the engine already reports
+1. [ ] **UX-4 / QA-4** Verify the physical Fifine to Corsair path with the
+   headset available. Use the same devices, sample rate and processing for
+   both measurements. Record the profile, actual periods, dropouts and
+   measured delay. The link display excludes device and plugin latency.
+2. [ ] **UI-8** Profile hidden CPU use, check restore after Explorer restarts
+   and test autostart separately. Exercise Voice at 125%, 150% and 200%.
+3. [ ] **CON-1** Add and remove inputs and outputs from Mixer, preserving
+   routes, clock selection, plugin chains and private bus state.
+4. [ ] **PLG-4** Verify editor reopen, resize and teardown with real plugins.
+5. [ ] **REC-1** Rebuild streams after `DeviceLost`; the engine already reports
    backend errors through `poll_events`.
-4. [ ] **APP-1** Process loopback strips (backend support exists).
-5. [ ] **DSP-11** FTZ/DAZ at clock callback entry.
-6. [ ] **QA-4 groundwork** Soak test command (`ovra run --soak`) logging
+6. [ ] **APP-1** Process loopback strips (backend support exists).
+7. [ ] **DSP-11** FTZ/DAZ at clock callback entry.
+8. [ ] **QA-4 groundwork** Soak test command (`ovra run --soak`) logging
    underruns, link corrections, and load.
 
 ## Open questions
@@ -136,3 +138,31 @@ feature breadth.
   and Advanced modes in `ovra-app`, native plugin editor windows in `ovra-plugin`.
 - Linux build and tests verified in a `rust:latest` container with
   `libpipewire-0.3-dev`.
+
+### 2026-12-20: Desktop recovery and monitoring
+
+- The previous main revision failed formatting on both hosted runners.
+  Formatting that revision exposed incomplete startup and action handling
+  in the desktop shell. The integrated application handles those actions.
+  Platform-specific editor state now compiles only on Windows. The plugin
+  example is named `plugin_probe` to avoid overwriting the audio probe.
+- [Voice](../assets/voice.png) uses the [Ash interface](../architecture/user-interface.md).
+  The first hardware strip owns the default microphone. Additional physical
+  channels require explicit devices. Existing scenes keep their routes.
+  See [voice presets](../architecture/voice-presets.md) for the two tuning paths.
+- A Windows smoke test used an isolated scene with output muted. Closing
+  hid the window, the Open handler restored it and Quit exited with code 0.
+  The Fifine and MSI endpoints negotiated 480 frames at 48 kHz. The Corsair
+  output was busy, so no acoustic round-trip result is available.
+- The initial 832-frame matched-period experiment was superseded. Keep
+  the full input margin at matching periods to handle clock drift. The new
+  [queue calculations](../architecture/audio-engine.md) also cover an input
+  delivering 480 frames to a 128-frame output. The 1056-frame WASAPI buffer
+  targets 720 queued frames at a 480-frame period, a 7 ms reduction in
+  requested padding at 48 kHz. This is a buffer calculation only.
+- Windows and Linux passed local checks before the last input reserve,
+  device label and preset edits. Windows strict Clippy passed again after
+  those edits. Use the hosted checks for the final commit. The two tests
+  that load external plugins and the live PipeWire test require lab setup.
+- Continue from the newest verified feature or develop revision in Git.
+  Check the [decision log](decisions.md) before changing routing or tuning.

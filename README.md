@@ -1,50 +1,53 @@
-# Ovra
+<p align="center">
+  <img src="docs/assets/ovra.svg" alt="Ovra" width="100%">
+</p>
 
-**A real-time audio mixing console for Windows and Linux.**
+<p align="center">
+  <strong>A real-time audio mixer for Windows and Linux.</strong><br>
+  Monitor your microphone, shape your voice and choose what your audience hears.
+</p>
 
-Ovra sits between every audio source and destination on your computer:
-microphones, applications, headphones, speakers, and the virtual microphones
-your streaming and meeting apps listen to. Route anything anywhere, shape your
-voice with studio-grade processing, and do it with latency low enough to sing
-over.
+<p align="center">
+  <img src="docs/assets/voice.png" alt="Ovra Voice view with microphone and headphone selectors, a voice preset, gain, input meter and monitoring controls" width="560">
+</p>
 
-> Status: early development (milestone M1, engine foundation). The engine and
-> command-line front end run on real devices; the desktop application is next.
-> See [docs/planning/status.md](docs/planning/status.md).
+## Run Ovra
 
-## Highlights
-
-- **Strips and buses.** Hardware and virtual input strips, physical (A) and
-  virtual (B) buses, and a routing matrix on every strip.
-- **Voice processing.** Gate, 8-band parametric EQ, and soft-knee compressor on
-  every strip; EQ on every bus. A Broadcast Voice preset to start from.
-- **Privacy buses.** Mark the bus your class or meeting listens to as private:
-  it starts muted on every launch and opens only on purpose.
-- **Real-time safe engine in Rust.** No locks, no allocation, no I/O on the
-  audio path. Click-free ramps on every control.
-- **Plain-text scenes.** Your whole console in one readable TOML file that works
-  on both operating systems.
-- **Coming next:** a responsive GPU interface, native CLAP and VST3 plugin
-  inserts, native PipeWire virtual devices, drift-free multi-device clocking,
-  and a signed Windows virtual audio driver. See the
-  [roadmap](docs/planning/roadmap.md).
-
-## Quick start
+Ovra is in active development. Install the [build prerequisites](docs/development/building.md)
+and run the desktop app from the repository root.
 
 ```sh
-cargo build --release
+cargo run --release -p ovra-app
+```
+
+Start in **Voice**. Select your physical microphone and headphones, then use
+**Hear myself** to toggle monitoring. If you hear an echo, check that another
+mixer is not monitoring the same microphone.
+
+On Windows, closing the window keeps audio running in the notification area.
+Click the Ovra icon to reopen it. Right-click and choose **Quit Ovra** to stop
+the engine and exit.
+
+## Mixer controls
+
+Use the menu in the top right to switch views.
+
+- **Voice** puts the first hardware microphone, gain, preset, limiter and mute in one window.
+- **Mixer** shows the other inputs and outputs. Send a channel to headphones, a stream or a call.
+- **Advanced** adds EQ, dynamics, plugin inserts, snapshots and device diagnostics.
+- **Mini** keeps levels and mute controls on top of other windows.
+
+Private buses start muted on every launch. Scenes store routing and processing
+in a readable TOML file. Linux supports PipeWire virtual devices. The native
+Windows virtual driver is still in development.
+
+## Command line
+
+```sh
+cargo build --release -p ovra-cli
 ./target/release/ovra devices
 ./target/release/ovra init scene.toml
 ./target/release/ovra run scene.toml
 ```
 
-Platform requirements are in [docs/development/building.md](docs/development/building.md).
-
-## Documentation
-
-Start with the [documentation index](docs/README.md): product vision,
-architecture, decision records, research, and the roadmap.
-
-## License
-
-[MIT](LICENSE)
+[Documentation](docs/README.md) · [Roadmap](docs/planning/roadmap.md) · [MIT license](LICENSE)

@@ -4,7 +4,7 @@
 
 | Platform | Requirements |
 |---|---|
-| All | Rust stable 1.80 or newer (`rustup`) |
+| All | Current stable Rust (`rustup`) |
 | Windows | Visual Studio 2022 Build Tools with the "Desktop development with C++" workload (MSVC target) |
 | Linux | `pkg-config`, `libasound2-dev`, `libpipewire-0.3-dev`, `libclang-dev` |
 
@@ -22,7 +22,7 @@ crates require MinGW binutils, and ASIO and VST3 require MSVC.
 
 ```sh
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
-sudo apt install pkg-config libasound2-dev libpipewire-0.3-dev libclang-dev
+sudo apt install pkg-config libasound2-dev libpipewire-0.3-dev clang libclang-dev libxkbcommon-dev libwayland-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev
 ```
 
 ## Build, test, run
@@ -31,8 +31,9 @@ sudo apt install pkg-config libasound2-dev libpipewire-0.3-dev libclang-dev
 cargo build --release
 cargo test
 cargo clippy --all-targets -- -D warnings
-cargo fmt --check
+cargo fmt --all --check
 
+./target/release/ovra-app              # open the desktop mixer
 ./target/release/ovra devices          # list audio devices
 ./target/release/ovra init scene.toml  # write the default scene
 ./target/release/ovra check scene.toml # validate a scene

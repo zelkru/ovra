@@ -8,13 +8,14 @@ breadth. Recorded 2026-12-20.
 
 | Id | Requirement | Status |
 |---|---|---|
-| UX-1 | **Simple mode by default**, **Advanced mode** on a toggle (remembered). Simple mode hides EQ curves, dynamics knobs, insert details, bus EQ, and snapshots. | In progress |
+| UX-1 | **Voice by default** with Mixer, Advanced and Mini in a view picker. Voice hides EQ curves, dynamics knobs, insert details, bus EQ, and snapshots. | Implemented. Advanced and Mini persist across restarts. |
 | UX-2 | Plain language everywhere ("Hear myself", "Headphones", "Class mic (private)"). | In progress |
-| UX-3 | **Voice presets** with one-line descriptions. Default for the user's microphone: "Fifine AM8 podcaster", a warm bass boost that stays clean, broadcast style but not exaggerated. | Presets done (`ovra_scene::presets`), picker in progress |
-| UX-4 | **Hear myself** (self monitoring) prominent, **on by default**, with near-zero delay. The user always listens to their own voice to know the microphone is live and which one is in use. Mute must be unmistakable. | In progress |
-| UX-5 | **Limiter always on** for microphones, so shouting never saturates. | Done in presets (limiter last in the chain) |
+| UX-3 | **Voice presets** with one-line descriptions. Default for the user's microphone: "Fifine AM8 podcaster", a warm bass boost that stays clean, broadcast style but not exaggerated. | [Catalog and pickers implemented](../architecture/voice-presets.md) |
+| UX-4 | **Hear myself** (self monitoring) prominent, **on by default**, with near-zero delay. The user always listens to their own voice to know the microphone is live and which one is in use. Mute must be unmistakable. | First-run routing and toggle implemented. End-to-end delay remains unverified. |
+| UX-5 | **Limiter always on** for microphones, so shouting never saturates. | Enabled by default. Users can bypass it. Existing insert order is preserved. |
 | UX-6 | No media player or tape deck ("click to select audio file for playback"). | Decided: never |
-| UX-7 | Beautiful, very clean, very easy to understand, adapts to window size. | In progress |
+| UX-7 | Compact interface using the Ash palette, with a flat vector logo and no gradients. | Voice opens at 560 by 380 points. High-DPI checks remain open. |
+| UX-8 | Keep audio running when the window closes. | Windows tray supports Open and Quit. Linux tray integration remains open. |
 
 ## Console layout
 

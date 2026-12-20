@@ -5,6 +5,12 @@ record in [`docs/adr/`](../adr/) and a one-line entry here.
 
 | Date | Decision | Why | Link |
 |---|---|---|---|
+| 2026-12-20 | Integrate topic branches into develop before promoting main | Isolate work in progress and validate integrated changes on Windows and Linux | [Branching](../development/branching.md) |
+| 2026-12-20 | Compact Voice view and Ash colors | Keep monitoring controls visible without exposing every channel. Preserve the full mixer and advanced tools. | [Interface](../architecture/user-interface.md) |
+| 2026-12-20 | Close to the Windows notification area only if the icon exists | Keep audio alive and preserve an accessible exit if tray initialization fails | [Desktop views](../architecture/user-interface.md#desktop-views) |
+| 2026-12-20 | Respect system defaults only on the first hardware input and clock output | Selecting a microphone must not activate an additional capture device or silently reroute audio to a display | [Scene format](../architecture/scene-format.md) |
+| 2026-12-20 | Separate WASAPI capacity from queued audio and protect input startup | Avoid unnecessary output padding while leaving enough data for several short reads before the next mic packet | [Audio engine](../architecture/audio-engine.md) |
+| 2026-12-20 | Share preset metadata and limiter defaults, preserve desktop tuning | Avoid changing existing sound or silently dropping a plugin from a full chain | [Voice presets](../architecture/voice-presets.md) |
 | 2026-12-20 | Own polyphase sinc resampler instead of `rubato` | Fixed cost per frame, no allocation, ratio steerable per block, under -80 dB residual | [audio-engine.md](../architecture/audio-engine.md#device-links) |
 | 2026-12-20 | Native WASAPI backend in `ovra-backend`, cpal kept as fallback | 2.67 ms periods on VAIO devices versus 10 ms through cpal | [audio-engine.md](../architecture/audio-engine.md#backends) |
 | 2026-12-20 | Balanced profile maps to `IAudioClient3`, Performance to exclusive with shared fallback | One busy device must never stop the console | |

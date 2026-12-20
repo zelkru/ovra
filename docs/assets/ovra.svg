@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 216" width="960" height="216" role="img" aria-label="Ovra">
+  <rect width="960" height="216" rx="32" fill="#000000"/>
+  <g transform="translate(294 58)"><path fill="#82b8c8" fill-rule="evenodd" d="M41 7Q50 1 59 7L91 29Q98 34 95 44L82 84Q79 93 69 93H31Q21 93 18 84L5 44Q2 34 9 29Z M28 45a5 5 0 0 1 10 0v15a5 5 0 0 1-10 0Z M45 30a5 5 0 0 1 10 0v44a5 5 0 0 1-10 0Z M62 40a5 5 0 0 1 10 0v25a5 5 0 0 1-10 0Z"/></g>
+  <g transform="translate(414 58)"><path fill="#d8d8d8" fill-rule="evenodd" d="M40 10a40 40 0 1 0 0 80a40 40 0 1 0 0-80M40 26a23 24 0 1 0 0 48a23 24 0 1 0 0-48 M81 32H99L113 71L127 32H145L122 88H104Z M151 32H167V42Q173 29 190 31V48Q168 46 168 64V88H151Z M236 32H252V88H236V81C221 99 193 89 193 60C193 31 221 21 236 39Z M223 45a14 15 0 1 0 0 30a14 15 0 1 0 0-30"/></g>
+</svg>
