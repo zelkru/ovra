@@ -1,5 +1,7 @@
 //! `ovra`: command-line front end for the Ovra engine.
 
+mod latency;
+
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
@@ -36,6 +38,29 @@ enum Cmd {
         /// Scene file. The default console is used when omitted.
         path: Option<PathBuf>,
     },
+    /// Import a Voicemeeter Banana settings file into an Ovra scene.
+    ImportVm {
+        /// Voicemeeter settings XML.
+        xml: PathBuf,
+        /// Output scene file (default: the XML name with a .toml extension).
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+    },
+    /// Measure round-trip latency through an audio loopback.
+    Latency {
+        /// Output device (name or part of it) that plays the test signal.
+        #[arg(long)]
+        output: String,
+        /// Input device (name or part of it) that records it.
+        #[arg(long)]
+        input: String,
+        /// Number of measurement runs.
+        #[arg(long, default_value_t = 5)]
+        runs: usize,
+        /// Force a sample rate on both devices (default: device defaults).
+        #[arg(long)]
+        rate: Option<u32>,
+    },
 }
 
 fn main() -> Result<()> {
@@ -57,6 +82,13 @@ fn main() -> Result<()> {
             Ok(())
         }
         Cmd::Run { path } => run(path),
+        Cmd::ImportVm { xml, output } => import_vm(&xml, output),
+        Cmd::Latency {
+            output,
+            input,
+            runs,
+            rate,
+        } => latency::run(&output, &input, runs.max(1), rate),
     }
 }
 
@@ -169,5 +201,27 @@ fn run(path: Option<PathBuf>) -> Result<()> {
         std::thread::sleep(Duration::from_millis(50));
     }
     println!();
+    Ok(())
+}
+
+fn import_vm(xml: &std::path::Path, output: Option<PathBuf>) -> Result<()> {
+    let bytes = std::fs::read(xml).with_context(|| format!("reading {}", xml.display()))?;
+    let text = String::from_utf8_lossy(&bytes);
+    let report = ovra_scene::import::voicemeeter::from_voicemeeter_xml(&text)
+        .with_context(|| format!("importing {}", xml.display()))?;
+    let out = output.unwrap_or_else(|| xml.with_extension("toml"));
+    report.scene.save(&out)?;
+    println!(
+        "Imported {} strips and {} buses into {}",
+        report.scene.strips.len(),
+        report.scene.buses.len(),
+        out.display()
+    );
+    if !report.notes.is_empty() {
+        println!("Notes:");
+        for n in &report.notes {
+            println!("  - {n}");
+        }
+    }
     Ok(())
 }

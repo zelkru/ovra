@@ -19,6 +19,7 @@ ovra-control.workspace = true
 ovra-dsp.workspace = true
 clap.workspace = true
 anyhow.workspace = true
+cpal.workspace = true
 
 [lints]
 workspace = true
