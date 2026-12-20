@@ -1,0 +1,20 @@
+[package]
+name = "ovra-vdev"
+description = "Virtual audio devices for Ovra (PipeWire nodes on Linux)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+rtrb = { workspace = true }
+thiserror = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# v0_3_49 exposes `Buffer::requested`, needed to honor the graph quantum.
+pipewire = { version = "0.10", features = ["v0_3_49"] }
+
+[lints]
+workspace = true
