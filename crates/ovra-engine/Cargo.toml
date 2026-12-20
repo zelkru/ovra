@@ -13,9 +13,13 @@ ovra-dsp.workspace = true
 ovra-scene.workspace = true
 ovra-control.workspace = true
 ovra-graph.workspace = true
-cpal.workspace = true
+ovra-backend.workspace = true
+ovra-plugin.workspace = true
+ovra-vdev.workspace = true
+base64 = "0.22"
 rtrb.workspace = true
 thiserror.workspace = true
+assert_no_alloc.workspace = true
 
 [lints]
 workspace = true

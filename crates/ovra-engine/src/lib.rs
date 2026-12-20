@@ -4,42 +4,69 @@
 //!
 //! One output device, the *clock device* (normally the device of bus A1),
 //! drives the engine: its callback runs the whole mixing graph. Every other
-//! device is attached through a lock-free single-producer, single-consumer
-//! ring buffer:
+//! device is attached through a drift-compensated [`link`]:
 //!
 //! ```text
-//!  input device ──ring──┐                       ┌──ring──> output device (A2, B1, ...)
-//!  input device ──ring──┼──> [clock callback] ──┤
-//!  input device ──ring──┘     Mixer::process    └──────> clock device (A1)
+//!  input device ──link──┐                       ┌──link──> output device (A2, B1, ...)
+//!  input device ──link──┼──> [clock callback] ──┤
+//!  input device ──link──┘     Mixer::process    └──────> clock device (A1)
 //! ```
+//!
+//! Links resample from the source rate to the destination rate and steer the
+//! ratio with a PI controller on ring fill, so devices at different nominal
+//! rates and with independent crystals mix without clicks or growing latency.
 //!
 //! # Real-time contract
 //!
-//! The clock callback pops commands, reads rings, processes, and writes
-//! rings. It never locks, allocates, or blocks. Rings that underrun produce
-//! silence; rings that grow beyond the latency budget are trimmed, which
-//! bounds latency when device clocks drift. Adaptive resampling replaces
-//! trimming in milestone M2 (see `docs/architecture/audio-engine.md`).
+//! Device callbacks never lock, allocate, or block. Debug builds verify this
+//! with `assert_no_alloc` around the clock callback when the application
+//! installs `assert_no_alloc::AllocDisabler` as its global allocator.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::sync::Arc;
 
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use ovra_backend::{BackendExt, ShareMode, Stream, StreamConfig, StreamInfo};
 use ovra_control::{Command, Event, COMMAND_QUEUE_CAPACITY};
-use ovra_graph::{MeterBank, Mixer};
-use ovra_scene::{InputChannels, Scene};
+use ovra_graph::{BuildOptions, ExternalProcessor, MeterBank, Mixer, PluginFactory};
+use ovra_scene::{BusKind, InputChannels, LatencyProfile, Scene, StripKind};
 use rtrb::{Consumer, Producer, RingBuffer};
 
+mod clock;
 mod devices;
+pub mod link;
+mod plugins;
+mod session;
+
+pub use clock::EngineStats;
 pub use devices::{list_devices, DeviceDirection, DeviceInfo};
+pub use link::LinkStats;
+pub use ovra_backend::StreamInfo as DeviceStreamInfo;
+pub use ovra_graph::SlotOwner;
+pub use ovra_plugin::{ParamInfo, PluginControl};
+pub use plugins::PluginHost;
+pub use session::{Session, SessionError};
+
+use clock::{ClockState, InputLink, OutputLink, OutputWriter};
+use ovra_vdev::{
+    device_ring, EngineEnd, VdevError, VirtualDeviceSpec, VirtualDevices, VirtualKind,
+};
 
 /// Largest block the graph processes at once. Device callbacks larger than
 /// this are split into several graph blocks.
 pub const MAX_BLOCK: usize = 1024;
 
-/// Ring capacity per attached device, in stereo frames.
-const RING_FRAMES: usize = MAX_BLOCK * 8;
+/// Largest device callback a follower output processes in one pass.
+const FOLLOWER_SCRATCH: usize = 8192;
+
+/// Ring size of a virtual device, in frames.
+const VIRTUAL_RING: usize = 4096;
+/// Frames a virtual source may queue before pushes are skipped (about
+/// 21 ms at 48 kHz).
+const VIRTUAL_QUEUE: usize = 1024;
+
+/// Graph replacements that may be queued for the audio thread.
+const SWAP_QUEUE: usize = 4;
 
 #[derive(Debug, thiserror::Error)]
 pub enum EngineError {
@@ -55,32 +82,48 @@ fn device_err(e: impl std::fmt::Display) -> EngineError {
     EngineError::Device(e.to_string())
 }
 
-/// Counters the engine updates from the audio thread.
-#[derive(Debug, Default)]
-pub struct EngineStats {
-    /// Clock callbacks completed.
-    pub callbacks: AtomicU64,
-    /// Input frames replaced by silence because a ring was empty.
-    pub underruns: AtomicU64,
-    /// Frames dropped to keep drifting inputs within the latency budget.
-    pub trimmed: AtomicU64,
+/// Direction of a device link, from the engine's point of view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkRole {
+    /// A device feeding a strip.
+    Input { strip: usize },
+    /// A device fed by a bus (other than the clock bus).
+    Output { bus: usize },
+}
+
+/// A device attachment and its live statistics.
+#[derive(Debug, Clone)]
+pub struct LinkInfo {
+    pub role: LinkRole,
+    pub device: String,
+    pub device_rate: u32,
+    pub stats: Arc<LinkStats>,
 }
 
 /// A running engine. Dropping it stops all streams.
 pub struct EngineHandle {
     commands: Producer<Command>,
+    swaps: Producer<Box<Mixer>>,
+    graveyard: Consumer<Box<Mixer>>,
     events: mpsc::Receiver<Event>,
+    event_tx: mpsc::Sender<Event>,
     meters: MeterBank,
     stats: Arc<EngineStats>,
     sample_rate: u32,
+    clock_device: String,
+    clock_info: StreamInfo,
+    links: Vec<LinkInfo>,
     attached: Vec<String>,
-    _streams: Vec<cpal::Stream>,
+    streams: Vec<(String, Stream)>,
+    /// Declared after the streams so virtual nodes disappear last.
+    _virtual_devices: Option<VirtualDevices>,
 }
 
 impl std::fmt::Debug for EngineHandle {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("EngineHandle")
             .field("sample_rate", &self.sample_rate)
+            .field("clock_device", &self.clock_device)
             .field("attached", &self.attached)
             .finish_non_exhaustive()
     }
@@ -93,9 +136,84 @@ impl EngineHandle {
         self.commands.push(command).is_ok()
     }
 
-    /// Drains pending events without blocking.
+    /// Replaces the running graph with one built from `scene`, without
+    /// touching device streams. The scene must have the same strips, buses,
+    /// and devices as the one the engine was started with. Privacy buses keep
+    /// the state the scene holds. Returns `false` if a previous replacement
+    /// is still pending.
+    pub fn replace_graph(
+        &mut self,
+        scene: &Scene,
+        plugins: Option<&mut PluginFactory<'_>>,
+    ) -> bool {
+        let (mixer, meters) = Mixer::build(
+            scene,
+            self.sample_rate as f32,
+            MAX_BLOCK,
+            BuildOptions {
+                keep_open_privacy_buses: true,
+                plugins,
+            },
+        );
+        if self.swaps.push(Box::new(mixer)).is_err() {
+            return false;
+        }
+        self.meters = meters;
+        true
+    }
+
+    /// Destroys graphs retired by the audio thread, handing each external
+    /// processor to `release` first. Call regularly from the control thread.
+    pub fn collect_garbage(
+        &mut self,
+        release: &mut dyn FnMut(Box<dyn ExternalProcessor>),
+    ) -> usize {
+        let mut retired = 0;
+        while let Ok(mut mixer) = self.graveyard.pop() {
+            for p in mixer.take_external_processors() {
+                release(p);
+            }
+            retired += 1;
+        }
+        retired
+    }
+
+    /// Stops the engine and returns every external processor to `release`.
+    ///
+    /// The running graph is first replaced by a plugin-free graph of the same
+    /// `scene`, so plugins come back from the audio thread and can be shut
+    /// down in order. If the audio thread does not answer within 250 ms (a
+    /// stalled device), the remaining processors are dropped with the streams.
+    pub fn shutdown(mut self, scene: &Scene, release: &mut dyn FnMut(Box<dyn ExternalProcessor>)) {
+        self.collect_garbage(release);
+        if self.replace_graph(scene, None) {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_millis(250);
+            while std::time::Instant::now() < deadline {
+                if self.collect_garbage(release) > 0 && self.swaps.slots() == SWAP_QUEUE {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        }
+        drop(self);
+    }
+
+    /// Drains pending events without blocking, including device failures
+    /// reported by the backend since the last call.
     pub fn poll_events(&self) -> Vec<Event> {
+        for (name, stream) in &self.streams {
+            while let Some(e) = stream.try_error() {
+                let _ = self.event_tx.send(Event::DeviceLost {
+                    device: format!("{name}: {e}"),
+                });
+            }
+        }
         self.events.try_iter().collect()
+    }
+
+    /// Negotiated parameters of the clock device stream.
+    pub fn clock_stream(&self) -> StreamInfo {
+        self.clock_info
     }
 
     pub fn meters(&self) -> &MeterBank {
@@ -110,113 +228,18 @@ impl EngineHandle {
         self.sample_rate
     }
 
+    pub fn clock_device(&self) -> &str {
+        &self.clock_device
+    }
+
+    /// Every device link with live statistics.
+    pub fn links(&self) -> &[LinkInfo] {
+        &self.links
+    }
+
     /// Human-readable description of every device attachment.
     pub fn attachments(&self) -> &[String] {
         &self.attached
-    }
-}
-
-struct InputLink {
-    strip: usize,
-    ring: Consumer<f32>,
-}
-
-struct OutputLink {
-    bus: usize,
-    ring: Producer<f32>,
-}
-
-/// State owned by the clock callback.
-struct ClockState {
-    mixer: Mixer,
-    commands: Consumer<Command>,
-    inputs: Vec<InputLink>,
-    outputs: Vec<OutputLink>,
-    clock_bus: usize,
-    stats: Arc<EngineStats>,
-}
-
-impl ClockState {
-    fn render(&mut self, out: &mut [f32], channels: usize) {
-        while let Ok(cmd) = self.commands.pop() {
-            self.mixer.apply(&cmd);
-        }
-        let total = out.len() / channels.max(1);
-        let mut done = 0;
-        while done < total {
-            let frames = (total - done).min(MAX_BLOCK);
-            self.pull_inputs(frames);
-            self.mixer.process(frames);
-            self.push_outputs(frames);
-
-            let [l, r] = self.mixer.bus_output(self.clock_bus, frames);
-            let chunk = &mut out[done * channels..(done + frames) * channels];
-            for (i, frame) in chunk.chunks_exact_mut(channels).enumerate() {
-                frame[0] = l[i];
-                if channels > 1 {
-                    frame[1] = r[i];
-                    for s in frame.iter_mut().skip(2) {
-                        *s = 0.0;
-                    }
-                }
-            }
-            done += frames;
-        }
-        self.stats.callbacks.fetch_add(1, Ordering::Relaxed);
-    }
-
-    fn pull_inputs(&mut self, frames: usize) {
-        for link in self.inputs.iter_mut() {
-            // Keep at most three blocks queued; older audio is dropped so a
-            // faster-running input cannot accumulate latency.
-            let budget = frames * 2 * 3;
-            let excess = link.ring.slots().saturating_sub(budget) & !1;
-            if excess > 0 {
-                if let Ok(chunk) = link.ring.read_chunk(excess) {
-                    chunk.commit_all();
-                }
-                self.stats
-                    .trimmed
-                    .fetch_add((excess / 2) as u64, Ordering::Relaxed);
-            }
-
-            let available = (link.ring.slots() / 2).min(frames);
-            let [l, r] = self.mixer.strip_input(link.strip, frames);
-            if let Ok(chunk) = link.ring.read_chunk(available * 2) {
-                let (a, b) = chunk.as_slices();
-                for (i, pair) in a.chunks_exact(2).chain(b.chunks_exact(2)).enumerate() {
-                    l[i] = pair[0];
-                    r[i] = pair[1];
-                }
-                chunk.commit_all();
-            }
-            if available < frames {
-                l[available..].fill(0.0);
-                r[available..].fill(0.0);
-                self.stats
-                    .underruns
-                    .fetch_add((frames - available) as u64, Ordering::Relaxed);
-            }
-        }
-    }
-
-    fn push_outputs(&mut self, frames: usize) {
-        for link in self.outputs.iter_mut() {
-            let [l, r] = self.mixer.bus_output(link.bus, frames);
-            let n = (link.ring.slots() / 2).min(frames);
-            if let Ok(mut chunk) = link.ring.write_chunk(n * 2) {
-                let (a, b) = chunk.as_mut_slices();
-                for (i, pair) in a
-                    .chunks_exact_mut(2)
-                    .chain(b.chunks_exact_mut(2))
-                    .enumerate()
-                {
-                    pair[0] = l[i];
-                    pair[1] = r[i];
-                }
-                chunk.commit_all();
-            }
-        }
     }
 }
 
@@ -228,14 +251,44 @@ fn select_channels(input: InputChannels, channels: usize) -> (usize, usize) {
     }
 }
 
-/// Starts the engine for `scene` on the default host.
+/// Options for [`start_with`].
+#[derive(Default)]
+pub struct StartOptions<'a, 'f> {
+    /// Keep privacy buses that the scene holds open. The session closes
+    /// them when it loads a scene, so it can safely pass `true`.
+    pub keep_open_privacy_buses: bool,
+    /// Instantiates plugin slots.
+    pub plugins: Option<&'a mut PluginFactory<'f>>,
+}
+
+impl std::fmt::Debug for StartOptions<'_, '_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StartOptions")
+            .field("keep_open_privacy_buses", &self.keep_open_privacy_buses)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Starts the engine for `scene` on the default host. Privacy buses start
+/// closed and plugin slots pass audio through.
 pub fn start(scene: &Scene) -> Result<EngineHandle, EngineError> {
+    start_with(scene, StartOptions::default())
+}
+
+/// Starts the engine with explicit options.
+pub fn start_with(
+    scene: &Scene,
+    options: StartOptions<'_, '_>,
+) -> Result<EngineHandle, EngineError> {
     scene.validate()?;
-    let host = cpal::default_host();
+    let backend = ovra_backend::default_backend();
     let (event_tx, events) = mpsc::channel();
     let stats = Arc::new(EngineStats::default());
     let mut attached = Vec::new();
-    let mut streams = Vec::new();
+    let mut streams: Vec<(String, Stream)> = Vec::new();
+    let mut links = Vec::new();
+    let mode = share_mode(scene.engine.profile);
+    let period = (scene.engine.buffer_frames > 0).then_some(scene.engine.buffer_frames);
 
     let clock_bus = scene
         .engine
@@ -244,82 +297,122 @@ pub fn start(scene: &Scene) -> Result<EngineHandle, EngineError> {
         .and_then(|id| scene.bus_index(id))
         .unwrap_or(0);
 
-    let clock_device = match scene.buses.get(clock_bus).and_then(|b| b.device.as_ref()) {
-        Some(d) => devices::find_output(&host, &d.name)?,
-        None => host
-            .default_output_device()
-            .ok_or(EngineError::NoClockDevice)?,
-    };
-    let clock_config = clock_device.default_output_config().map_err(device_err)?;
-    let sample_rate = devices::rate_of(&clock_config);
-    let clock_channels = clock_config.channels() as usize;
+    // The clock stream opens first so the graph is built at the rate the
+    // device actually negotiated. Its state arrives over a one-slot ring;
+    // until then it outputs silence.
+    let clock_dev = devices::find(
+        backend.as_ref(),
+        DeviceDirection::Output,
+        scene
+            .buses
+            .get(clock_bus)
+            .and_then(|b| b.device.as_ref())
+            .map(|d| d.name.as_str()),
+    )
+    .map_err(|_| EngineError::NoClockDevice)?;
+    let (clock_stream, mut state_tx) = open_retrying(&clock_dev, mode, period, false, |config| {
+        let (state_tx, mut state_rx) = RingBuffer::<Box<ClockState>>::new(1);
+        let mut state: Option<Box<ClockState>> = None;
+        let stream = backend
+            .open_output(
+                Some(&clock_dev.id),
+                config,
+                move |buf: &mut [f32], info: StreamInfo| {
+                    if state.is_none() {
+                        state = state_rx.pop().ok();
+                    }
+                    if let Some(s) = state.as_mut() {
+                        #[cfg(debug_assertions)]
+                        assert_no_alloc::assert_no_alloc(|| s.render(buf, info.channels as usize));
+                        #[cfg(not(debug_assertions))]
+                        s.render(buf, info.channels as usize);
+                    }
+                },
+            )
+            .map_err(device_err)?;
+        Ok((stream, state_tx))
+    })?;
+    let clock_info = clock_stream.info();
+    let sample_rate = clock_info.sample_rate;
+    let clock_name = clock_dev.name.clone();
 
-    let (mixer, meters) = Mixer::new(scene, sample_rate as f32, MAX_BLOCK);
+    let (mixer, meters) = Mixer::build(
+        scene,
+        sample_rate as f32,
+        MAX_BLOCK,
+        BuildOptions {
+            keep_open_privacy_buses: options.keep_open_privacy_buses,
+            plugins: options.plugins,
+        },
+    );
     let (commands, command_rx) = RingBuffer::new(COMMAND_QUEUE_CAPACITY);
+    let (swaps, swap_rx) = RingBuffer::new(SWAP_QUEUE);
+    let (graveyard_tx, graveyard) = RingBuffer::new(16);
 
     // Inputs: every strip whose device resolves. The first hardware strip
     // without an explicit device uses the system default input.
     let mut inputs = Vec::new();
     let mut default_input_used = false;
     for (index, strip) in scene.strips.iter().enumerate() {
-        let device = match &strip.device {
-            Some(d) => devices::find_input(&host, &d.name).ok(),
-            None if strip.kind == ovra_scene::StripKind::Hardware && !default_input_used => {
+        let query = match &strip.device {
+            Some(d) => Some(d.name.as_str()),
+            None if strip.kind == StripKind::Hardware && !default_input_used => {
                 default_input_used = true;
-                host.default_input_device()
+                None
             }
-            None => None,
+            None => continue,
         };
-        let Some(device) = device else { continue };
-        let config = device.default_input_config().map_err(device_err)?;
-        let channels = config.channels() as usize;
-        let (left, right) = select_channels(strip.input, channels);
-        let (mut producer, consumer) = RingBuffer::<f32>::new(RING_FRAMES * 2);
-        let tx = event_tx.clone();
-        let name = devices::name_of(&device);
-        let err_name = name.clone();
-        let stream = device
-            .build_input_stream(
-                config.config(),
-                move |data: &[f32], _: &cpal::InputCallbackInfo| {
-                    let frames = (data.len() / channels).min(producer.slots() / 2);
-                    if let Ok(mut chunk) = producer.write_chunk(frames * 2) {
-                        let (a, b) = chunk.as_mut_slices();
-                        let src = data.chunks_exact(channels);
-                        for (pair, frame) in
-                            a.chunks_exact_mut(2).chain(b.chunks_exact_mut(2)).zip(src)
-                        {
-                            pair[0] = frame[left];
-                            pair[1] = frame[right];
-                        }
-                        chunk.commit_all();
-                    }
-                },
-                move |e| {
-                    let _ = tx.send(Event::DeviceLost {
-                        device: format!("{err_name}: {e}"),
+        let dev = match devices::find(backend.as_ref(), DeviceDirection::Input, query) {
+            Ok(d) => d,
+            Err(e) => {
+                let _ = event_tx.send(Event::Rejected {
+                    reason: format!("strip {}: {e}", strip.id),
+                });
+                continue;
+            }
+        };
+        let input = strip.input;
+        let opened = open_retrying(&dev, mode, period, true, |config| {
+            let (mut writer, reader) = link::link(config.sample_rate, sample_rate);
+            let stats = writer.stats().clone();
+            let stream = backend
+                .open_input(Some(&dev.id), config, move |data: &mut [f32], info| {
+                    let channels = info.channels.max(1) as usize;
+                    let (left, right) = select_channels(input, channels);
+                    let frames = data.len() / channels;
+                    writer.write(frames, |i| {
+                        let f = &data[i * channels..];
+                        (f[left], f[right])
                     });
-                },
-                None,
-            )
-            .map_err(device_err)?;
-        let rate = devices::rate_of(&config);
+                })
+                .map_err(device_err)?;
+            Ok((stream, (reader, stats)))
+        });
+        let (stream, (reader, link_stats)) = match opened {
+            Ok(v) => v,
+            Err(e) => {
+                let _ = event_tx.send(Event::Rejected {
+                    reason: format!("strip {}: {e}", strip.id),
+                });
+                continue;
+            }
+        };
+        let info = stream.info();
+        links.push(LinkInfo {
+            role: LinkRole::Input { strip: index },
+            device: dev.name.clone(),
+            device_rate: info.sample_rate,
+            stats: link_stats,
+        });
         attached.push(format!(
-            "strip {} <- {name} ({channels} ch, {rate} Hz)",
-            strip.id
+            "strip {} <- {}",
+            strip.id,
+            describe(&dev.name, &info)
         ));
-        if rate != sample_rate {
-            let _ = event_tx.send(Event::Rejected {
-                reason: format!(
-                    "{name} runs at {rate} Hz but the clock runs at {sample_rate} Hz; \
-                     set both devices to the same rate until resampling lands"
-                ),
-            });
-        }
-        streams.push(stream);
+        streams.push((dev.name.clone(), stream));
         inputs.push(InputLink {
             strip: index,
-            ring: consumer,
+            reader,
         });
     }
 
@@ -330,7 +423,7 @@ pub fn start(scene: &Scene) -> Result<EngineHandle, EngineError> {
             continue;
         }
         let Some(dref) = &bus.device else { continue };
-        let device = match devices::find_output(&host, &dref.name) {
+        let dev = match devices::find(backend.as_ref(), DeviceDirection::Output, Some(&dref.name)) {
             Ok(d) => d,
             Err(e) => {
                 let _ = event_tx.send(Event::Rejected {
@@ -339,115 +432,281 @@ pub fn start(scene: &Scene) -> Result<EngineHandle, EngineError> {
                 continue;
             }
         };
-        let config = device.default_output_config().map_err(device_err)?;
-        let channels = config.channels() as usize;
-        let (producer, mut consumer) = RingBuffer::<f32>::new(RING_FRAMES * 2);
-        let tx = event_tx.clone();
-        let name = devices::name_of(&device);
-        let err_name = name.clone();
-        let stream = device
-            .build_output_stream(
-                config.config(),
-                move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
-                    let frames = data.len() / channels;
-                    // Trim if the clock side ran ahead of this device.
-                    let budget = frames * 2 * 3;
-                    let excess = consumer.slots().saturating_sub(budget) & !1;
-                    if excess > 0 {
-                        if let Ok(c) = consumer.read_chunk(excess) {
-                            c.commit_all();
-                        }
-                    }
-                    let available = (consumer.slots() / 2).min(frames);
-                    let mut written = 0;
-                    if let Ok(chunk) = consumer.read_chunk(available * 2) {
-                        let (a, b) = chunk.as_slices();
-                        for (pair, frame) in a
-                            .chunks_exact(2)
-                            .chain(b.chunks_exact(2))
-                            .zip(data.chunks_exact_mut(channels))
-                        {
-                            frame[0] = pair[0];
-                            if channels > 1 {
-                                frame[1] = pair[1];
+        let opened = open_retrying(&dev, mode, period, true, |config| {
+            let (writer, mut reader) = link::link(sample_rate, config.sample_rate);
+            let stats = reader.stats().clone();
+            let mut scratch_l = vec![0.0_f32; FOLLOWER_SCRATCH];
+            let mut scratch_r = vec![0.0_f32; FOLLOWER_SCRATCH];
+            let stream = backend
+                .open_output(
+                    Some(&dev.id),
+                    config,
+                    move |data: &mut [f32], info: StreamInfo| {
+                        let channels = info.channels.max(1) as usize;
+                        for chunk in data.chunks_mut(FOLLOWER_SCRATCH * channels) {
+                            let frames = chunk.len() / channels;
+                            let (l, r) = (&mut scratch_l[..frames], &mut scratch_r[..frames]);
+                            reader.read(l, r);
+                            for (i, frame) in chunk.chunks_exact_mut(channels).enumerate() {
+                                frame[0] = l[i];
+                                if channels > 1 {
+                                    frame[1] = r[i];
+                                }
                             }
-                            for s in frame.iter_mut().skip(2) {
-                                *s = 0.0;
-                            }
-                            written += 1;
                         }
-                        chunk.commit_all();
-                    }
-                    data[written * channels..].fill(0.0);
-                },
-                move |e| {
-                    let _ = tx.send(Event::DeviceLost {
-                        device: format!("{err_name}: {e}"),
-                    });
-                },
-                None,
-            )
-            .map_err(device_err)?;
-        attached.push(format!("bus {} -> {name} ({channels} ch)", bus.id));
-        streams.push(stream);
+                    },
+                )
+                .map_err(device_err)?;
+            Ok((stream, (writer, stats)))
+        });
+        let (stream, (writer, link_stats)) = match opened {
+            Ok(v) => v,
+            Err(e) => {
+                let _ = event_tx.send(Event::Rejected {
+                    reason: format!("bus {}: {e}", bus.id),
+                });
+                continue;
+            }
+        };
+        let info = stream.info();
+        links.push(LinkInfo {
+            role: LinkRole::Output { bus: index },
+            device: dev.name.clone(),
+            device_rate: info.sample_rate,
+            stats: link_stats,
+        });
+        attached.push(format!("bus {} -> {}", bus.id, describe(&dev.name, &info)));
+        streams.push((dev.name.clone(), stream));
         outputs.push(OutputLink {
             bus: index,
-            ring: producer,
+            writer: OutputWriter::Link(writer),
         });
     }
 
-    // The clock stream runs the graph.
-    let mut state = ClockState {
-        mixer,
+    // Virtual devices served by Ovra itself (PipeWire on Linux). Virtual
+    // strips without a device become sinks applications play into; virtual
+    // buses without a device become sources applications record from. A
+    // closed privacy bus is not created at all, so no application can open it.
+    let mut virtual_devices = None;
+    let wants_virtual = scene
+        .strips
+        .iter()
+        .any(|s| s.kind == StripKind::Virtual && s.device.is_none())
+        || scene
+            .buses
+            .iter()
+            .any(|b| b.kind == BusKind::Virtual && b.device.is_none());
+    if wants_virtual {
+        match VirtualDevices::new() {
+            Ok(mut vdev) => {
+                for (index, strip) in scene.strips.iter().enumerate() {
+                    if strip.kind != StripKind::Virtual || strip.device.is_some() {
+                        continue;
+                    }
+                    let spec = VirtualDeviceSpec {
+                        sample_rate,
+                        ..VirtualDeviceSpec::stereo(
+                            &strip.id.to_lowercase(),
+                            &format!("Ovra {}", strip.name),
+                            VirtualKind::Sink,
+                        )
+                    };
+                    let period = spec.latency_frames;
+                    let (port, end) = device_ring(VirtualKind::Sink, VIRTUAL_RING);
+                    let EngineEnd::SinkReader(ring) = end else {
+                        continue;
+                    };
+                    match vdev.create(spec, port) {
+                        Ok(_) => {
+                            let reader = link::reader_from_ring(ring, sample_rate, period);
+                            links.push(LinkInfo {
+                                role: LinkRole::Input { strip: index },
+                                device: format!("Ovra {}", strip.name),
+                                device_rate: sample_rate,
+                                stats: reader.stats().clone(),
+                            });
+                            attached.push(format!(
+                                "strip {} <- virtual sink \"Ovra {}\"",
+                                strip.id, strip.name
+                            ));
+                            inputs.push(InputLink {
+                                strip: index,
+                                reader,
+                            });
+                        }
+                        Err(e) => {
+                            let _ = event_tx.send(Event::Rejected {
+                                reason: format!("strip {}: virtual device: {e}", strip.id),
+                            });
+                        }
+                    }
+                }
+                for (index, bus) in scene.buses.iter().enumerate() {
+                    if bus.kind != BusKind::Virtual || bus.device.is_some() || index == clock_bus {
+                        continue;
+                    }
+                    if bus.privacy && bus.mute {
+                        attached.push(format!("bus {} closed (privacy)", bus.id));
+                        continue;
+                    }
+                    let spec = VirtualDeviceSpec {
+                        sample_rate,
+                        ..VirtualDeviceSpec::stereo(
+                            &bus.id.to_lowercase(),
+                            &format!("Ovra {}", bus.name),
+                            VirtualKind::Source,
+                        )
+                    };
+                    let (port, end) = device_ring(VirtualKind::Source, VIRTUAL_RING);
+                    let EngineEnd::SourceWriter(ring) = end else {
+                        continue;
+                    };
+                    match vdev.create(spec, port) {
+                        Ok(_) => {
+                            attached.push(format!(
+                                "bus {} -> virtual source \"Ovra {}\"",
+                                bus.id, bus.name
+                            ));
+                            outputs.push(OutputLink {
+                                bus: index,
+                                writer: OutputWriter::Ring {
+                                    ring,
+                                    limit: VIRTUAL_QUEUE,
+                                    dropped: Arc::new(Default::default()),
+                                },
+                            });
+                        }
+                        Err(e) => {
+                            let _ = event_tx.send(Event::Rejected {
+                                reason: format!("bus {}: virtual device: {e}", bus.id),
+                            });
+                        }
+                    }
+                }
+                virtual_devices = Some(vdev);
+            }
+            Err(VdevError::Unsupported) => {}
+            Err(e) => {
+                let _ = event_tx.send(Event::Rejected {
+                    reason: format!("virtual devices unavailable: {e}"),
+                });
+            }
+        }
+    }
+
+    // Hand the graph to the clock stream.
+    let state = Box::new(ClockState {
+        mixer: Box::new(mixer),
         commands: command_rx,
+        swaps: swap_rx,
+        graveyard: graveyard_tx,
         inputs,
         outputs,
         clock_bus,
+        sample_rate: sample_rate as f64,
         stats: stats.clone(),
-    };
-    let tx = event_tx.clone();
-    let clock_name = devices::name_of(&clock_device);
-    let err_name = clock_name.clone();
-    let clock_stream = clock_device
-        .build_output_stream(
-            clock_config.config(),
-            move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
-                state.render(data, clock_channels);
-            },
-            move |e| {
-                let _ = tx.send(Event::DeviceLost {
-                    device: format!("{err_name}: {e}"),
-                });
-            },
-            None,
-        )
-        .map_err(device_err)?;
+    });
+    if state_tx.push(state).is_err() {
+        return Err(EngineError::Device(
+            "clock stream rejected its state".into(),
+        ));
+    }
     attached.insert(
         0,
         format!(
-            "clock: bus {} -> {clock_name} ({clock_channels} ch, {sample_rate} Hz)",
-            scene.buses.get(clock_bus).map_or("?", |b| b.id.as_str())
+            "clock: bus {} -> {}",
+            scene.buses.get(clock_bus).map_or("?", |b| b.id.as_str()),
+            describe(&clock_name, &clock_info)
         ),
     );
-
-    for s in streams.iter() {
-        s.play().map_err(device_err)?;
-    }
-    clock_stream.play().map_err(device_err)?;
-    streams.push(clock_stream);
+    streams.push((clock_name.clone(), clock_stream));
 
     let _ = event_tx.send(Event::Started {
         sample_rate,
-        buffer_frames: 0,
+        buffer_frames: clock_info.period_frames,
     });
+    stats.callbacks.store(0, Ordering::Relaxed);
 
     Ok(EngineHandle {
         commands,
+        swaps,
+        graveyard,
         events,
+        event_tx,
         meters,
         stats,
         sample_rate,
+        clock_device: clock_name,
+        clock_info,
+        links,
         attached,
-        _streams: streams,
+        streams,
+        _virtual_devices: virtual_devices,
     })
+}
+
+fn share_mode(profile: LatencyProfile) -> ShareMode {
+    match profile {
+        LatencyProfile::Safe => ShareMode::Shared,
+        LatencyProfile::Balanced => ShareMode::SharedLowLatency,
+        LatencyProfile::Performance => ShareMode::Exclusive,
+    }
+}
+
+fn stream_config(
+    dev: &ovra_backend::DeviceInfo,
+    mode: ShareMode,
+    period: Option<u32>,
+) -> StreamConfig {
+    StreamConfig {
+        sample_rate: dev.default_sample_rate,
+        channels: dev.channels.max(1),
+        period_frames: period,
+        mode,
+    }
+}
+
+/// Opens a stream through `open`, which builds the callback and whatever the
+/// caller keeps from it (link ends, state rings) for a given configuration.
+///
+/// - In exclusive mode a device held by another application is retried in
+///   shared low-latency mode, so one busy device never stops the console.
+/// - With `match_rate`, a stream that negotiated a different rate than
+///   requested is reopened once at that rate, so links resample correctly.
+fn open_retrying<T>(
+    dev: &ovra_backend::DeviceInfo,
+    mode: ShareMode,
+    period: Option<u32>,
+    match_rate: bool,
+    mut open: impl FnMut(StreamConfig) -> Result<(Stream, T), EngineError>,
+) -> Result<(Stream, T), EngineError> {
+    let mut config = stream_config(dev, mode, period);
+    let (stream, extra) = match open(config) {
+        Ok(v) => v,
+        Err(_) if mode == ShareMode::Exclusive => {
+            config.mode = ShareMode::SharedLowLatency;
+            open(config)?
+        }
+        Err(e) => return Err(e),
+    };
+    let actual = stream.info().sample_rate;
+    if !match_rate || actual == config.sample_rate {
+        return Ok((stream, extra));
+    }
+    drop(stream);
+    open(StreamConfig {
+        sample_rate: actual,
+        ..config
+    })
+}
+
+fn describe(name: &str, info: &StreamInfo) -> String {
+    format!(
+        "{name} ({} ch, {} Hz, {:.2} ms, {:?}{})",
+        info.channels,
+        info.sample_rate,
+        info.period_ms(),
+        info.mode,
+        if info.fell_back { ", fell back" } else { "" }
+    )
 }
