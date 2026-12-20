@@ -1,0 +1,26 @@
+# Build output
+/target/
+**/*.rs.bk
+*.pdb
+
+# Local scenes and scratch files
+/scene.toml
+*.toml.tmp
+
+# Editors and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# AI assistant files (never committed)
+CLAUDE.md
+CLAUDE.local.md
+AGENTS.md
+GEMINI.md
+.claude/
+.agents/
+.cursor/
+.cursorrules
+.github/copilot-instructions.md
+.mcp.json

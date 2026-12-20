@@ -1,0 +1,51 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/ovra-dsp",
+    "crates/ovra-control",
+    "crates/ovra-scene",
+    "crates/ovra-graph",
+    "crates/ovra-engine",
+    "crates/ovra-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.80"
+license = "MIT"
+repository = "https://github.com/zelkru/ovra"
+authors = ["Ovra contributors"]
+
+[workspace.dependencies]
+ovra-dsp = { path = "crates/ovra-dsp" }
+ovra-control = { path = "crates/ovra-control" }
+ovra-scene = { path = "crates/ovra-scene" }
+ovra-graph = { path = "crates/ovra-graph" }
+ovra-engine = { path = "crates/ovra-engine" }
+
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+rtrb = "0.4"
+thiserror = "2"
+anyhow = "1"
+cpal = "0.18"
+clap = { version = "4", features = ["derive"] }
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+float_cmp = "allow"
+needless_range_loop = "allow"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+debug = "line-tables-only"
+
+[profile.bench]
+inherits = "release"
+debug = true
