@@ -7,7 +7,7 @@
 use crate::level::{db_to_gain, gain_to_db};
 
 #[inline]
-fn time_coeff(sample_rate: f32, ms: f32) -> f32 {
+pub(crate) fn time_coeff(sample_rate: f32, ms: f32) -> f32 {
     if ms <= 0.0 {
         0.0
     } else {
@@ -16,7 +16,7 @@ fn time_coeff(sample_rate: f32, ms: f32) -> f32 {
 }
 
 #[inline]
-fn peak_across<const C: usize>(channels: &[&mut [f32]; C], i: usize) -> f32 {
+pub(crate) fn peak_across<const C: usize>(channels: &[&mut [f32]; C], i: usize) -> f32 {
     let mut m = 0.0_f32;
     for ch in channels.iter() {
         m = m.max(ch[i].abs());

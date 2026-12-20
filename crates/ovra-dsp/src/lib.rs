@@ -11,17 +11,25 @@
 #![forbid(unsafe_code)]
 
 pub mod biquad;
+pub mod deesser;
+pub mod delay;
 pub mod dynamics;
 pub mod eq;
 pub mod level;
+pub mod limiter;
 pub mod meter;
+pub mod resample;
 pub mod smoothing;
 
 pub use biquad::{Biquad, BiquadCoefficients, FilterKind};
+pub use deesser::{DeEsser, DeEsserParams};
+pub use delay::DelayLine;
 pub use dynamics::{Compressor, CompressorParams, Gate, GateParams};
 pub use eq::{EqBand, ParametricEq, EQ_BANDS};
 pub use level::{db_to_gain, gain_to_db, pan_gains, PanLaw};
+pub use limiter::{Limiter, LimiterParams};
 pub use meter::{MeterReading, MeterTap, SharedMeter};
+pub use resample::StereoResampler;
 pub use smoothing::SmoothedValue;
 
 /// Values below this magnitude are flushed to zero in feedback paths to keep
