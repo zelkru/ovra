@@ -1,0 +1,30 @@
+[package]
+name = "ovra-app"
+description = "The Ovra desktop application."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "ovra-app"
+path = "src/main.rs"
+
+[dependencies]
+eframe.workspace = true
+egui.workspace = true
+ovra-ui.workspace = true
+ovra-engine.workspace = true
+ovra-control.workspace = true
+ovra-scene.workspace = true
+ovra-dsp.workspace = true
+assert_no_alloc.workspace = true
+serde.workspace = true
+toml.workspace = true
+dirs = "6"
+rfd = "0.15"
+
+[lints]
+workspace = true

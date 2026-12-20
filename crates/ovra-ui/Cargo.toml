@@ -1,0 +1,17 @@
+[package]
+name = "ovra-ui"
+description = "Ovra design system and interface widgets."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+egui.workspace = true
+ovra-dsp.workspace = true
+ovra-scene.workspace = true
+
+[lints]
+workspace = true
