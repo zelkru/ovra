@@ -7,12 +7,17 @@ members = [
     "crates/ovra-graph",
     "crates/ovra-engine",
     "crates/ovra-cli",
+    "crates/ovra-plugin",
+    "crates/ovra-ui",
+    "crates/ovra-app",
+    "crates/ovra-backend",
+    "crates/ovra-vdev",
 ]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.80"
+rust-version = "1.85"
 license = "MIT"
 repository = "https://github.com/zelkru/ovra"
 authors = ["Ovra contributors"]
@@ -23,14 +28,24 @@ ovra-control = { path = "crates/ovra-control" }
 ovra-scene = { path = "crates/ovra-scene" }
 ovra-graph = { path = "crates/ovra-graph" }
 ovra-engine = { path = "crates/ovra-engine" }
+ovra-plugin = { path = "crates/ovra-plugin" }
+ovra-ui = { path = "crates/ovra-ui" }
+ovra-backend = { path = "crates/ovra-backend" }
+ovra-vdev = { path = "crates/ovra-vdev" }
 
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
+roxmltree = "0.20"
 rtrb = "0.4"
 thiserror = "2"
 anyhow = "1"
 cpal = "0.18"
 clap = { version = "4", features = ["derive"] }
+assert_no_alloc = "1.1"
+eframe = { version = "0.38", default-features = false, features = ["wgpu", "accesskit", "default_fonts", "x11", "wayland"] }
+egui = "0.38"
+clack-host = "0.2"
+vst3 = "0.3"
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
