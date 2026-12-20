@@ -6,6 +6,9 @@
 
 #![forbid(unsafe_code)]
 
+pub mod import;
+pub mod presets;
+
 use std::collections::HashSet;
 use std::path::Path;
 
@@ -23,6 +26,9 @@ pub const MAX_STRIPS: usize = 64;
 /// Fader range, in dB.
 pub const FADER_MIN_DB: f32 = -60.0;
 pub const FADER_MAX_DB: f32 = 12.0;
+
+/// Upper bound on insert slots per strip or bus.
+pub const MAX_INSERTS: usize = 8;
 
 #[derive(Debug, thiserror::Error)]
 pub enum SceneError {
@@ -229,6 +235,123 @@ impl Default for CompressorConfig {
     }
 }
 
+/// Plugin format of a hosted insert.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PluginFormat {
+    Clap,
+    Vst3,
+}
+
+fn default_mix() -> f32 {
+    1.0
+}
+
+fn default_deesser_freq() -> f32 {
+    6_500.0
+}
+
+fn default_deesser_threshold() -> f32 {
+    -28.0
+}
+
+fn default_deesser_reduction() -> f32 {
+    8.0
+}
+
+fn default_limiter_ceiling() -> f32 {
+    -1.0
+}
+
+fn default_limiter_release() -> f32 {
+    60.0
+}
+
+/// What an insert slot runs.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum InsertProcessor {
+    /// A hosted third-party plugin (milestone M4).
+    Plugin {
+        format: PluginFormat,
+        /// CLAP plugin id, or VST3 class UID in hex.
+        id: String,
+        name: String,
+        /// Path of the plugin binary or bundle.
+        path: String,
+        /// Opaque plugin state, base64 encoded.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        state: Option<String>,
+    },
+    /// Built-in de-esser.
+    DeEsser {
+        #[serde(default = "default_deesser_freq")]
+        freq: f32,
+        #[serde(default = "default_deesser_threshold")]
+        threshold_db: f32,
+        /// Largest attenuation applied to sibilance, in dB.
+        #[serde(default = "default_deesser_reduction")]
+        max_reduction_db: f32,
+        /// Attenuate the whole signal instead of only the sibilance band.
+        #[serde(default)]
+        wideband: bool,
+    },
+    /// Built-in brickwall limiter.
+    Limiter {
+        #[serde(default = "default_limiter_ceiling")]
+        ceiling_db: f32,
+        #[serde(default = "default_limiter_release")]
+        release_ms: f32,
+    },
+}
+
+/// One slot in a strip or bus insert chain. Slots run in order.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InsertSlot {
+    /// A bypassed slot passes audio through untouched.
+    #[serde(default)]
+    pub bypass: bool,
+    /// Dry/wet mix, 0 (dry) to 1 (wet).
+    #[serde(default = "default_mix")]
+    pub mix: f32,
+    pub processor: InsertProcessor,
+}
+
+impl InsertSlot {
+    pub fn new(processor: InsertProcessor) -> Self {
+        Self {
+            bypass: false,
+            mix: 1.0,
+            processor,
+        }
+    }
+}
+
+fn validate_inserts(owner: &str, inserts: &[InsertSlot]) -> Result<(), SceneError> {
+    let invalid = |m: String| Err(SceneError::Invalid(m));
+    if inserts.len() > MAX_INSERTS {
+        return invalid(format!(
+            "{owner} has {} inserts, the limit is {MAX_INSERTS}",
+            inserts.len()
+        ));
+    }
+    for (i, slot) in inserts.iter().enumerate() {
+        if !(0.0..=1.0).contains(&slot.mix) {
+            return invalid(format!(
+                "{owner} insert {i} mix {} is out of range",
+                slot.mix
+            ));
+        }
+        if let InsertProcessor::Plugin { id, path, .. } = &slot.processor {
+            if id.is_empty() || path.is_empty() {
+                return invalid(format!("{owner} insert {i} plugin needs an id and a path"));
+            }
+        }
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StripConfig {
@@ -258,6 +381,9 @@ pub struct StripConfig {
     pub eq: EqConfig,
     #[serde(default)]
     pub compressor: CompressorConfig,
+    /// Insert chain, run after the built-in processing. At most [`MAX_INSERTS`].
+    #[serde(default)]
+    pub inserts: Vec<InsertSlot>,
 }
 
 impl StripConfig {
@@ -277,6 +403,7 @@ impl StripConfig {
             gate: GateConfig::default(),
             eq: EqConfig::default(),
             compressor: CompressorConfig::default(),
+            inserts: Vec::new(),
         }
     }
 }
@@ -301,6 +428,9 @@ pub struct BusConfig {
     pub privacy: bool,
     #[serde(default)]
     pub eq: EqConfig,
+    /// Insert chain, run after the EQ. At most [`MAX_INSERTS`].
+    #[serde(default)]
+    pub inserts: Vec<InsertSlot>,
 }
 
 impl BusConfig {
@@ -315,8 +445,56 @@ impl BusConfig {
             mono: false,
             privacy: false,
             eq: EqConfig::default(),
+            inserts: Vec::new(),
         }
     }
+}
+
+/// Mix state of one strip inside a [`Snapshot`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StripMix {
+    pub id: String,
+    #[serde(default)]
+    pub gain_db: f32,
+    #[serde(default)]
+    pub pan: f32,
+    #[serde(default)]
+    pub mute: bool,
+    #[serde(default)]
+    pub solo: bool,
+    #[serde(default)]
+    pub mono: bool,
+    #[serde(default)]
+    pub routes: Vec<String>,
+}
+
+/// Mix state of one bus inside a [`Snapshot`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BusMix {
+    pub id: String,
+    #[serde(default)]
+    pub gain_db: f32,
+    #[serde(default)]
+    pub mute: bool,
+    #[serde(default)]
+    pub mono: bool,
+}
+
+/// A named mix state: faders, pans, mutes, solos, and routing. Processing
+/// (EQ, dynamics, inserts) and devices are not part of a snapshot.
+///
+/// Applying is lenient: ids that no longer exist and routes to missing buses
+/// are skipped. Applying never opens a privacy bus.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Snapshot {
+    pub name: String,
+    #[serde(default, rename = "strip")]
+    pub strips: Vec<StripMix>,
+    #[serde(default, rename = "bus")]
+    pub buses: Vec<BusMix>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -330,6 +508,9 @@ pub struct Scene {
     pub strips: Vec<StripConfig>,
     #[serde(default, rename = "bus")]
     pub buses: Vec<BusConfig>,
+    /// Named mix states, recalled by name.
+    #[serde(default, rename = "snapshot")]
+    pub snapshots: Vec<Snapshot>,
 }
 
 impl Scene {
@@ -365,9 +546,79 @@ impl Scene {
             engine: EngineConfig::default(),
             strips,
             buses,
+            snapshots: Vec::new(),
         }
     }
 
+    /// Captures the current mix state under `name`.
+    pub fn capture_snapshot(&self, name: &str) -> Snapshot {
+        Snapshot {
+            name: name.into(),
+            strips: self
+                .strips
+                .iter()
+                .map(|s| StripMix {
+                    id: s.id.clone(),
+                    gain_db: s.gain_db,
+                    pan: s.pan,
+                    mute: s.mute,
+                    solo: s.solo,
+                    mono: s.mono,
+                    routes: s.routes.clone(),
+                })
+                .collect(),
+            buses: self
+                .buses
+                .iter()
+                .map(|b| BusMix {
+                    id: b.id.clone(),
+                    gain_db: b.gain_db,
+                    mute: b.mute,
+                    mono: b.mono,
+                })
+                .collect(),
+        }
+    }
+
+    /// Applies a snapshot by id. Unknown ids and routes to buses that no
+    /// longer exist are skipped, values are clamped to their valid range, and
+    /// a privacy bus that is muted stays muted.
+    pub fn apply_snapshot(&mut self, snapshot: &Snapshot) {
+        let bus_ids: HashSet<String> = self.buses.iter().map(|b| b.id.clone()).collect();
+        for mix in &snapshot.strips {
+            let Some(strip) = self.strips.iter_mut().find(|s| s.id == mix.id) else {
+                continue;
+            };
+            strip.gain_db = mix.gain_db.clamp(FADER_MIN_DB, FADER_MAX_DB);
+            strip.pan = mix.pan.clamp(-1.0, 1.0);
+            strip.mute = mix.mute;
+            strip.solo = mix.solo;
+            strip.mono = mix.mono;
+            let mut routes: Vec<String> = Vec::new();
+            for r in &mix.routes {
+                if bus_ids.contains(r) && !routes.contains(r) {
+                    routes.push(r.clone());
+                }
+            }
+            strip.routes = routes;
+        }
+        for mix in &snapshot.buses {
+            let Some(bus) = self.buses.iter_mut().find(|b| b.id == mix.id) else {
+                continue;
+            };
+            bus.gain_db = mix.gain_db.clamp(FADER_MIN_DB, FADER_MAX_DB);
+            bus.mono = mix.mono;
+            bus.mute = if bus.privacy {
+                bus.mute || mix.mute
+            } else {
+                mix.mute
+            };
+        }
+    }
+
+    /// Parses and validates a scene. Version 1 files written before snapshots
+    /// and inserts existed parse unchanged: the new fields default to empty.
+    /// Future incompatible versions will be migrated here before validation.
     pub fn from_toml(text: &str) -> Result<Self, SceneError> {
         let scene: Scene = toml::from_str(text)?;
         scene.validate()?;
@@ -446,6 +697,7 @@ impl Scene {
                     return invalid(format!("strip \"{}\" routes to unknown bus \"{r}\"", s.id));
                 }
             }
+            validate_inserts(&format!("strip \"{}\"", s.id), &s.inserts)?;
         }
         for b in &self.buses {
             if !(FADER_MIN_DB..=FADER_MAX_DB).contains(&b.gain_db) {
@@ -453,6 +705,34 @@ impl Scene {
                     "bus \"{}\" gain {} dB is out of range",
                     b.id, b.gain_db
                 ));
+            }
+            validate_inserts(&format!("bus \"{}\"", b.id), &b.inserts)?;
+        }
+        let mut names = HashSet::new();
+        for snap in &self.snapshots {
+            if snap.name.trim().is_empty() {
+                return invalid("snapshot with an empty name".into());
+            }
+            if !names.insert(snap.name.as_str()) {
+                return invalid(format!("duplicate snapshot \"{}\"", snap.name));
+            }
+            for m in &snap.strips {
+                if !(FADER_MIN_DB..=FADER_MAX_DB).contains(&m.gain_db)
+                    || !(-1.0..=1.0).contains(&m.pan)
+                {
+                    return invalid(format!(
+                        "snapshot \"{}\" strip \"{}\" has a value out of range",
+                        snap.name, m.id
+                    ));
+                }
+            }
+            for m in &snap.buses {
+                if !(FADER_MIN_DB..=FADER_MAX_DB).contains(&m.gain_db) {
+                    return invalid(format!(
+                        "snapshot \"{}\" bus \"{}\" gain is out of range",
+                        snap.name, m.id
+                    ));
+                }
             }
         }
         if let Some(clock) = &self.engine.clock_bus {
@@ -536,5 +816,278 @@ mod tests {
         assert!(scene.strips[0].compressor.enabled);
         assert_eq!(scene.strips[0].compressor.ratio, 4.0);
         assert!(scene.buses[1].privacy);
+    }
+
+    const DOC_EXAMPLE: &str = r#"
+        version = 1
+        name = "Podcast"
+
+        [engine]
+        sample_rate = 48000
+        buffer_frames = 0
+        profile = "balanced"
+        clock_bus = "A1"
+
+        [[strip]]
+        id = "voice"
+        name = "Voice"
+        kind = "hardware"
+        device = { name = "Shure MV7" }
+        input = { layout = "mono", channels = 0 }
+        gain_db = 0.0
+        pan = 0.0
+        routes = ["A1", "B1"]
+        gate = { enabled = true, threshold_db = -48.0 }
+        compressor = { enabled = true, threshold_db = -20.0, ratio = 3.0 }
+
+        [strip.eq]
+        enabled = true
+        bands = [
+          { enabled = true, shape = "high-pass", freq = 80.0, q = 0.707 },
+          { enabled = true, shape = "peak", freq = 3500.0, q = 1.0, gain_db = 2.5 },
+        ]
+
+        [[bus]]
+        id = "A1"
+        name = "Headphones"
+        kind = "physical"
+        device = { name = "Headphones" }
+
+        [[bus]]
+        id = "B1"
+        name = "Stream"
+        kind = "virtual"
+
+        [[bus]]
+        id = "B2"
+        name = "Class Mic"
+        kind = "virtual"
+        device = { name = "CABLE-B Input" }
+        privacy = true
+    "#;
+
+    #[test]
+    fn version_1_file_without_new_fields_still_parses() {
+        let scene = Scene::from_toml(DOC_EXAMPLE).unwrap();
+        assert_eq!(scene.version, SCENE_VERSION);
+        assert!(scene.snapshots.is_empty());
+        assert!(scene.strips[0].inserts.is_empty());
+        assert!(scene.buses[0].inserts.is_empty());
+        assert_eq!(scene.strips[0].eq.bands.len(), 2);
+    }
+
+    #[test]
+    fn snapshot_capture_and_apply_round_trip() {
+        let mut scene = Scene::default_console();
+        let snap = scene.capture_snapshot("Before");
+        scene.strips[0].gain_db = -10.0;
+        scene.strips[0].mute = true;
+        scene.strips[0].routes = vec!["A1".into(), "B2".into()];
+        scene.buses[0].gain_db = 3.0;
+        scene.apply_snapshot(&snap);
+        assert_eq!(scene.capture_snapshot("Before"), snap);
+        assert_eq!(scene.strips[0].routes, vec!["B1".to_string()]);
+    }
+
+    #[test]
+    fn apply_snapshot_skips_unknown_ids_and_routes() {
+        let mut scene = Scene::default_console();
+        let mut snap = scene.capture_snapshot("S");
+        snap.strips.push(StripMix {
+            id: "ghost".into(),
+            gain_db: 0.0,
+            pan: 0.0,
+            mute: true,
+            solo: false,
+            mono: false,
+            routes: vec![],
+        });
+        snap.strips[0].routes = vec!["B1".into(), "B9".into(), "B1".into()];
+        snap.strips[0].gain_db = 100.0;
+        scene.apply_snapshot(&snap);
+        assert_eq!(scene.strips.len(), 5);
+        assert_eq!(scene.strips[0].routes, vec!["B1".to_string()]);
+        assert_eq!(scene.strips[0].gain_db, FADER_MAX_DB);
+        scene.validate().unwrap();
+    }
+
+    #[test]
+    fn apply_snapshot_never_opens_a_privacy_bus() {
+        let mut scene = Scene::default_console();
+        let b2 = scene.bus_index("B2").unwrap();
+        scene.buses[b2].mute = true;
+        let mut snap = scene.capture_snapshot("Open");
+        snap.buses[b2].mute = false;
+        scene.apply_snapshot(&snap);
+        assert!(scene.buses[b2].mute);
+        // Closing is allowed, and non-privacy buses follow the snapshot.
+        scene.buses[b2].mute = false;
+        snap.buses[b2].mute = true;
+        snap.buses[0].mute = true;
+        scene.apply_snapshot(&snap);
+        assert!(scene.buses[b2].mute);
+        assert!(scene.buses[0].mute);
+    }
+
+    #[test]
+    fn snapshots_round_trip_through_toml() {
+        let mut scene = Scene::default_console();
+        scene.strips[0].gain_db = -4.5;
+        let snap = scene.capture_snapshot("Class");
+        scene.snapshots.push(snap);
+        let text = scene.to_toml().unwrap();
+        assert!(text.contains("[[snapshot]]"));
+        assert!(text.contains("[[snapshot.strip]]"));
+        assert_eq!(Scene::from_toml(&text).unwrap(), scene);
+    }
+
+    #[test]
+    fn rejects_duplicate_and_empty_snapshot_names() {
+        let mut scene = Scene::default_console();
+        scene.snapshots.push(scene.capture_snapshot("A"));
+        scene.snapshots.push(scene.capture_snapshot("A"));
+        assert!(scene.validate().is_err());
+        scene.snapshots[1].name = " ".into();
+        assert!(scene.validate().is_err());
+    }
+
+    #[test]
+    fn snapshot_with_stale_ids_and_routes_is_valid() {
+        let mut scene = Scene::default_console();
+        let mut snap = scene.capture_snapshot("Old");
+        snap.strips[0].routes.push("B9".into());
+        snap.buses.push(BusMix {
+            id: "gone".into(),
+            gain_db: 0.0,
+            mute: false,
+            mono: false,
+        });
+        scene.snapshots.push(snap);
+        scene.validate().unwrap();
+    }
+
+    #[test]
+    fn rejects_out_of_range_snapshot_values() {
+        let mut scene = Scene::default_console();
+        let mut snap = scene.capture_snapshot("Bad");
+        snap.strips[0].pan = 2.0;
+        scene.snapshots.push(snap);
+        assert!(scene.validate().is_err());
+    }
+
+    #[test]
+    fn inserts_parse_with_defaults() {
+        let text = r#"
+            version = 1
+            name = "x"
+
+            [[strip]]
+            id = "voice"
+            name = "Voice"
+            kind = "hardware"
+            inserts = [
+              { processor = { type = "plugin", format = "clap", id = "org.example.reverb", name = "Reverb", path = "C:/clap/reverb.clap" }, mix = 0.3 },
+              { bypass = true, processor = { type = "de-esser" } },
+              { processor = { type = "limiter", ceiling_db = -0.5 } },
+            ]
+
+            [[bus]]
+            id = "A1"
+            name = "A"
+            kind = "physical"
+        "#;
+        let scene = Scene::from_toml(text).unwrap();
+        let ins = &scene.strips[0].inserts;
+        assert_eq!(ins.len(), 3);
+        assert_eq!(ins[0].mix, 0.3);
+        assert!(matches!(
+            &ins[0].processor,
+            InsertProcessor::Plugin {
+                format: PluginFormat::Clap,
+                state: None,
+                ..
+            }
+        ));
+        assert!(ins[1].bypass);
+        assert_eq!(ins[1].mix, 1.0);
+        assert!(matches!(
+            ins[1].processor,
+            InsertProcessor::DeEsser { max_reduction_db, .. } if max_reduction_db == 8.0
+        ));
+        assert!(matches!(
+            ins[2].processor,
+            InsertProcessor::Limiter { ceiling_db, release_ms }
+                if ceiling_db == -0.5 && release_ms == 60.0
+        ));
+        assert_eq!(Scene::from_toml(&scene.to_toml().unwrap()).unwrap(), scene);
+    }
+
+    #[test]
+    fn inserts_on_buses_round_trip_with_plugin_state() {
+        let mut scene = Scene::default_console();
+        scene.buses[0]
+            .inserts
+            .push(InsertSlot::new(InsertProcessor::Plugin {
+                format: PluginFormat::Vst3,
+                id: "ABCDEF0123456789ABCDEF0123456789".into(),
+                name: "Verb".into(),
+                path: "C:/vst3/Verb.vst3".into(),
+                state: Some("c3RhdGU=".into()),
+            }));
+        let back = Scene::from_toml(&scene.to_toml().unwrap()).unwrap();
+        assert_eq!(back, scene);
+    }
+
+    #[test]
+    fn rejects_too_many_inserts_bad_mix_and_unknown_fields() {
+        let limiter = || {
+            InsertSlot::new(InsertProcessor::Limiter {
+                ceiling_db: -1.0,
+                release_ms: 60.0,
+            })
+        };
+        let mut scene = Scene::default_console();
+        scene.strips[0].inserts = (0..MAX_INSERTS).map(|_| limiter()).collect();
+        scene.validate().unwrap();
+        scene.strips[0].inserts.push(limiter());
+        assert!(scene.validate().is_err());
+        scene.strips[0].inserts.truncate(1);
+        scene.strips[0].inserts[0].mix = 1.5;
+        assert!(scene.validate().is_err());
+        scene.strips[0].inserts[0].mix = 1.0;
+        scene.buses[0].inserts = (0..=MAX_INSERTS).map(|_| limiter()).collect();
+        assert!(scene.validate().is_err());
+
+        let typo = r#"
+            version = 1
+            name = "x"
+            [[strip]]
+            id = "v"
+            name = "V"
+            kind = "hardware"
+            inserts = [{ processor = { type = "limiter", ceilingdb = 1.0 } }]
+
+            [[bus]]
+            id = "A1"
+            name = "A"
+            kind = "physical"
+        "#;
+        assert!(Scene::from_toml(&typo.replace("ceilingdb", "ceiling_db")).is_ok());
+        assert!(Scene::from_toml(typo).is_err());
+    }
+
+    #[test]
+    fn rejects_plugin_without_id_or_path() {
+        let mut scene = Scene::default_console();
+        scene.strips[0]
+            .inserts
+            .push(InsertSlot::new(InsertProcessor::Plugin {
+                format: PluginFormat::Clap,
+                id: String::new(),
+                name: "x".into(),
+                path: "p".into(),
+                state: None,
+            }));
+        assert!(scene.validate().is_err());
     }
 }
