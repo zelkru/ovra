@@ -1,10 +1,9 @@
 //! Voice presets: complete, named strip settings for people who do not want
 //! to tune an equalizer.
 //!
-//! A preset sets the strip EQ, gate, and compressor, and makes sure the strip
-//! has a de-esser before any plugins and a limiter at the very end of its
-//! insert chain. Plugin inserts (a reverb, for example) are kept in place.
-//! Every preset keeps the limiter, so a shout never clips.
+//! Scene presets set the EQ, gate and compressor. When requested and space
+//! permits, a de-esser precedes the plugins. A limiter ends the chain.
+//! Desktop controls share the catalog but preserve existing insert settings.
 
 use crate::{
     CompressorConfig, EqBandConfig, EqConfig, FilterShape, GateConfig, InsertProcessor, InsertSlot,
@@ -25,7 +24,7 @@ pub const DEFAULT_VOICE_PRESET: &str = "fifine-am8-podcaster";
 /// Every voice preset, in picker order.
 pub const VOICE_PRESETS: &[VoicePreset] = &[
     VoicePreset {
-        id: "fifine-am8-podcaster",
+        id: DEFAULT_VOICE_PRESET,
         name: "Fifine AM8 podcaster",
         description: "Warm, full low end with a clean, clear top. Broadcast style, not overdone.",
     },
@@ -47,7 +46,7 @@ pub const VOICE_PRESETS: &[VoicePreset] = &[
     VoicePreset {
         id: "off",
         name: "Off",
-        description: "No processing except the safety limiter.",
+        description: "Disable the gate, EQ and compressor. Keep your plugins.",
     },
 ];
 
@@ -57,13 +56,7 @@ pub fn voice_preset(id: &str) -> Option<&'static VoicePreset> {
 }
 
 fn band(shape: FilterShape, freq: f32, q: f32, gain_db: f32) -> EqBandConfig {
-    EqBandConfig {
-        enabled: true,
-        shape,
-        freq,
-        q,
-        gain_db,
-    }
+    EqBandConfig::new(shape, freq, q, gain_db)
 }
 
 struct Settings {
@@ -169,12 +162,16 @@ pub fn safety_limiter() -> InsertProcessor {
     }
 }
 
-/// Applies a voice preset to a strip. Returns `false` for an unknown id and
-/// leaves the strip untouched.
+/// Returns `false` without changing the strip if the id is unknown or all
+/// slots are occupied by plugins and no limiter would fit.
 pub fn apply_voice_preset(strip: &mut StripConfig, id: &str) -> bool {
     let Some(s) = settings(id) else {
         return false;
     };
+    let is_plugin = |slot: &InsertSlot| matches!(slot.processor, InsertProcessor::Plugin { .. });
+    if strip.inserts.iter().filter(|slot| is_plugin(slot)).count() >= MAX_INSERTS {
+        return false;
+    }
     strip.eq = EqConfig {
         enabled: !s.eq.is_empty(),
         bands: s.eq,
@@ -189,19 +186,11 @@ pub fn apply_voice_preset(strip: &mut StripConfig, id: &str) -> bool {
     });
 
     // Rebuild the chain: de-esser first, plugins in their order, limiter last.
-    strip.inserts.retain(|slot| {
-        !matches!(
-            slot.processor,
-            InsertProcessor::DeEsser { .. } | InsertProcessor::Limiter { .. }
-        )
-    });
+    strip.inserts.retain(is_plugin);
     if let Some(d) = s.deesser {
         if strip.inserts.len() < MAX_INSERTS - 1 {
             strip.inserts.insert(0, InsertSlot::new(d));
         }
-    }
-    if strip.inserts.len() >= MAX_INSERTS {
-        strip.inserts.truncate(MAX_INSERTS - 1);
     }
     strip.inserts.push(InsertSlot::new(safety_limiter()));
     true
@@ -234,6 +223,26 @@ mod tests {
         let before = s.clone();
         assert!(!apply_voice_preset(&mut s, "nope"));
         assert_eq!(s, before);
+    }
+
+    #[test]
+    fn a_full_plugin_chain_survives_preset_changes() {
+        let mut s = mic();
+        let plugin = InsertSlot::new(InsertProcessor::Plugin {
+            format: PluginFormat::Clap,
+            id: "reverb".into(),
+            name: "Reverb".into(),
+            path: "r.clap".into(),
+            state: Some("abc".into()),
+        });
+        s.inserts = vec![plugin.clone(); MAX_INSERTS];
+        let before = s.clone();
+        assert!(!apply_voice_preset(&mut s, DEFAULT_VOICE_PRESET));
+        assert_eq!(s, before);
+        s.inserts.pop();
+        assert!(apply_voice_preset(&mut s, DEFAULT_VOICE_PRESET));
+        assert_eq!(&s.inserts[..MAX_INSERTS - 1], vec![plugin; MAX_INSERTS - 1]);
+        assert_eq!(s.inserts.last().unwrap().processor, safety_limiter());
     }
 
     #[test]

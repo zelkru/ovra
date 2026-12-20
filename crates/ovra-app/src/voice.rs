@@ -1,61 +1,13 @@
-//! Voice presets and first-run defaults.
+//! Desktop voice tuning and first-run defaults.
 //!
-//! The preset catalogue lives in `ovra_scene::presets`. Until that module is
-//! available this file carries an equivalent local implementation with the
-//! same names and signatures; switching is a one-line change (`pub use`).
+//! Both pickers use the scene catalog. Applying the desktop tuning preserves
+//! existing insert settings and dynamics timing. See docs/architecture/voice-presets.md.
 
+pub use ovra_scene::presets::VOICE_PRESETS;
 use ovra_scene::{
+    presets::{safety_limiter, DEFAULT_VOICE_PRESET},
     EqBandConfig, FilterShape, InsertProcessor, InsertSlot, Scene, StripConfig, StripKind,
 };
-
-/// A named voice preset.
-#[derive(Debug, Clone, Copy)]
-pub struct VoicePreset {
-    pub id: &'static str,
-    pub name: &'static str,
-    pub description: &'static str,
-}
-
-pub const VOICE_PRESETS: &[VoicePreset] = &[
-    VoicePreset {
-        id: "fifine-am8-podcaster",
-        name: "Fifine AM8 podcaster",
-        description: "Warm, full voice with clean bass. Broadcast style, tuned for the Fifine AM8.",
-    },
-    VoicePreset {
-        id: "natural",
-        name: "Natural",
-        description: "Your own voice, lightly tidied up.",
-    },
-    VoicePreset {
-        id: "broadcast",
-        name: "Broadcast",
-        description: "Even, polished radio sound that stays level when you get loud.",
-    },
-    VoicePreset {
-        id: "bright-clear",
-        name: "Bright and clear",
-        description: "Crisp and easy to understand, great for calls and classes.",
-    },
-    VoicePreset {
-        id: "off",
-        name: "Off",
-        description: "No processing except the safety limiter.",
-    },
-];
-
-fn ensure_insert(strip: &mut StripConfig, make: fn() -> Option<InsertProcessor>, is: fn(&InsertProcessor) -> bool) {
-    if !strip.inserts.iter().any(|s| is(&s.processor)) {
-        if let Some(p) = make() {
-            strip.inserts.push(InsertSlot::new(p));
-        }
-    }
-}
-
-/// A built-in processor with default parameters.
-pub fn builtin(kind: &str) -> Option<InsertProcessor> {
-    crate::inserts::builtin(kind)
-}
 
 pub fn is_limiter(p: &InsertProcessor) -> bool {
     matches!(p, InsertProcessor::Limiter { .. })
@@ -67,7 +19,9 @@ fn is_deesser(p: &InsertProcessor) -> bool {
 
 /// Makes sure the strip has a limiter insert.
 pub fn ensure_limiter(strip: &mut StripConfig) {
-    ensure_insert(strip, || builtin("limiter"), is_limiter);
+    if !strip.inserts.iter().any(|s| is_limiter(&s.processor)) {
+        strip.inserts.push(InsertSlot::new(safety_limiter()));
+    }
 }
 
 /// Applies a preset to a strip. Returns false for an unknown id.
@@ -86,7 +40,11 @@ pub fn apply_voice_preset(strip: &mut StripConfig, id: &str) -> bool {
             -52.0,
             Some((-20.0, 3.0, 3.0)),
         ),
-        "natural" => (vec![band(HighPass, 70.0, 0.707, 0.0)], -58.0, Some((-24.0, 2.0, 1.0))),
+        "natural" => (
+            vec![band(HighPass, 70.0, 0.707, 0.0)],
+            -58.0,
+            Some((-24.0, 2.0, 1.0)),
+        ),
         "broadcast" => (
             vec![
                 band(HighPass, 90.0, 0.707, 0.0),
@@ -121,8 +79,10 @@ pub fn apply_voice_preset(strip: &mut StripConfig, id: &str) -> bool {
         }
         None => strip.compressor.enabled = false,
     }
-    if id != "off" {
-        ensure_insert(strip, || builtin("de-esser"), is_deesser);
+    if id != "off" && !strip.inserts.iter().any(|s| is_deesser(&s.processor)) {
+        if let Some(processor) = crate::inserts::builtin("de-esser") {
+            strip.inserts.push(InsertSlot::new(processor));
+        }
     }
     ensure_limiter(strip);
     true
@@ -135,14 +95,18 @@ pub fn first_run_scene() -> (Scene, Vec<(String, String)>) {
     let mut applied = Vec::new();
     let has_a1 = scene.buses.iter().any(|b| b.id == "A1");
     let mut first = true;
-    for s in scene.strips.iter_mut().filter(|s| s.kind == StripKind::Hardware) {
+    for s in scene
+        .strips
+        .iter_mut()
+        .filter(|s| s.kind == StripKind::Hardware)
+    {
         if first {
             first = false;
             if has_a1 && !s.routes.iter().any(|r| r == "A1") {
                 s.routes.insert(0, "A1".into());
             }
-            if apply_voice_preset(s, "fifine-am8-podcaster") {
-                applied.push((s.id.clone(), "fifine-am8-podcaster".to_owned()));
+            if apply_voice_preset(s, DEFAULT_VOICE_PRESET) {
+                applied.push((s.id.clone(), DEFAULT_VOICE_PRESET.to_owned()));
             }
         }
         ensure_limiter(s);
@@ -152,11 +116,12 @@ pub fn first_run_scene() -> (Scene, Vec<(String, String)>) {
 
 /// Id of the headphone bus: "A1" when present, else the first physical bus.
 pub fn headphone_bus(scene: &Scene) -> Option<usize> {
-    scene
-        .buses
-        .iter()
-        .position(|b| b.id == "A1")
-        .or_else(|| scene.buses.iter().position(|b| b.kind == ovra_scene::BusKind::Physical))
+    scene.buses.iter().position(|b| b.id == "A1").or_else(|| {
+        scene
+            .buses
+            .iter()
+            .position(|b| b.kind == ovra_scene::BusKind::Physical)
+    })
 }
 
 #[cfg(test)]
@@ -165,8 +130,48 @@ mod tests {
 
     #[test]
     fn preset_catalogue_has_the_required_ids() {
-        for id in ["fifine-am8-podcaster", "natural", "broadcast", "bright-clear", "off"] {
+        for id in [
+            "fifine-am8-podcaster",
+            "natural",
+            "broadcast",
+            "bright-clear",
+            "off",
+        ] {
             assert!(VOICE_PRESETS.iter().any(|p| p.id == id), "{id}");
+        }
+    }
+
+    #[test]
+    fn every_picker_entry_has_desktop_tuning() {
+        for preset in VOICE_PRESETS {
+            let mut scene = Scene::default_console();
+            assert!(
+                apply_voice_preset(&mut scene.strips[0], preset.id),
+                "{}",
+                preset.id
+            );
+            scene.validate().unwrap();
+        }
+        assert_eq!(Some(safety_limiter()), crate::inserts::builtin("limiter"));
+    }
+
+    #[test]
+    fn desktop_presets_keep_user_timing_and_existing_inserts() {
+        let mut s = StripConfig::new("m", "Mic", StripKind::Hardware);
+        s.gate.hold_ms = 91.0;
+        s.compressor.attack_ms = 15.0;
+        assert!(apply_voice_preset(&mut s, DEFAULT_VOICE_PRESET));
+        assert_eq!(s.gate.threshold_db, -52.0);
+        assert_eq!(s.eq.bands[0].freq, 80.0);
+        assert_eq!(s.eq.bands[1].gain_db, 3.0);
+        s.inserts[0].bypass = true;
+        s.inserts[1].mix = 0.75;
+        let chain = s.inserts.clone();
+        for id in ["off", "natural", "broadcast", "bright-clear"] {
+            assert!(apply_voice_preset(&mut s, id));
+            assert_eq!(s.gate.hold_ms, 91.0);
+            assert_eq!(s.compressor.attack_ms, 15.0);
+            assert_eq!(s.inserts, chain);
         }
     }
 
@@ -177,7 +182,13 @@ mod tests {
         assert!(s.inserts.iter().any(|i| is_limiter(&i.processor)));
         assert!(!apply_voice_preset(&mut s, "nope"));
         assert!(apply_voice_preset(&mut s, "natural"));
-        assert_eq!(s.inserts.iter().filter(|i| is_limiter(&i.processor)).count(), 1);
+        assert_eq!(
+            s.inserts
+                .iter()
+                .filter(|i| is_limiter(&i.processor))
+                .count(),
+            1
+        );
     }
 
     #[test]
@@ -186,7 +197,11 @@ mod tests {
         let mic = &scene.strips[0];
         assert!(mic.routes.iter().any(|r| r == "A1"));
         assert_eq!(applied.len(), 1);
-        for s in scene.strips.iter().filter(|s| s.kind == StripKind::Hardware) {
+        for s in scene
+            .strips
+            .iter()
+            .filter(|s| s.kind == StripKind::Hardware)
+        {
             assert!(s.inserts.iter().any(|i| is_limiter(&i.processor)));
         }
         assert!(scene.validate().is_ok());
