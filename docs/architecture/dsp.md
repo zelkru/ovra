@@ -51,7 +51,7 @@ takes a constant fast path, and unity gain is skipped entirely.
 
 The audio thread computes block peak and a 300 ms integrated RMS per channel
 and publishes them through atomics. Ballistics (peak hold, release) belong to
-the interface. M2 switches peak publication to `fetch_max` with `swap(0)` on
+the interface. Peaks are published with `fetch_max` and reset by `swap(0)` on
 read, so no transient between two UI frames is ever missed.
 
 ### Bus safety clipper

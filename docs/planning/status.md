@@ -22,7 +22,7 @@ contributor or automated agent. Read it top to bottom, then continue with
 
 | Area | State |
 |---|---|
-| `ovra-dsp` | Biquads, 8-band EQ, gate, compressor, smoother, meters. 18 tests. |
+| `ovra-dsp` | Biquads, 8-band EQ, gate, compressor, smoother, meters (peak via `fetch_max`, reset on read). 19 tests. |
 | `ovra-scene` | Model, validation, TOML, atomic save, default console (B2 privacy). 5 tests. |
 | `ovra-control` | Command and event types. 1 test. |
 | `ovra-graph` | Mixer with routing mask, solo, mute ramps, privacy, safety clip. 8 tests. |
@@ -51,7 +51,7 @@ In order. Each item references a roadmap task.
    `libpipewire-0.3-dev`, `libclang-dev` on Linux).
 2. [ ] **QA-3** Wrap `ClockState::render` in `assert_no_alloc` for debug builds and
    add an engine-level test that drives `ClockState` offline.
-3. [ ] **UI-2 prerequisite** Switch `MeterTap` peak publication to `fetch_max`
+3. [x] **UI-2 prerequisite** Switch `MeterTap` peak publication to `fetch_max`
    with `swap(0)` on read; update `SharedMeter::read` semantics and tests.
 4. [ ] **SES-1** Introduce `Session` in `ovra-engine` (scene ownership, id to
    index translation, autosave). The CLI moves onto it.
