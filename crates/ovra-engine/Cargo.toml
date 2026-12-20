@@ -1,0 +1,21 @@
+[package]
+name = "ovra-engine"
+description = "The Ovra audio engine: device I/O, clocking, and the real-time thread."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+ovra-dsp.workspace = true
+ovra-scene.workspace = true
+ovra-control.workspace = true
+ovra-graph.workspace = true
+cpal.workspace = true
+rtrb.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true
