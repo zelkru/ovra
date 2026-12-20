@@ -8,7 +8,7 @@ use ovra_ui::tokens::{color, font, radius};
 use ovra_ui::{privacy_badge, toggle};
 use std::sync::atomic::Ordering;
 
-use crate::actions::Action;
+use crate::actions::{Action, View};
 use crate::widgets::{caption, Ctx, UiState};
 
 /// DSP load as a percentage from the engine's permille reading.
@@ -39,21 +39,17 @@ fn profile_name(p: LatencyProfile) -> &'static str {
     }
 }
 
-fn wordmark(ui: &mut Ui) {
+fn wordmark(ui: &mut Ui, mark: egui::TextureId) {
     let (rect, _) = ui.allocate_exact_size(vec2(74.0, 28.0), Sense::hover());
     let p = ui.painter();
-    p.circle_filled(
-        pos2(rect.left() + 9.0, rect.center().y),
-        7.0,
-        color::ACCENT.gamma_multiply(0.25),
-    );
-    p.circle_stroke(
-        pos2(rect.left() + 9.0, rect.center().y),
-        5.0,
-        Stroke::new(2.2, color::ACCENT),
+    p.image(
+        mark,
+        egui::Rect::from_center_size(pos2(rect.left() + 10.0, rect.center().y), vec2(21.0, 21.0)),
+        egui::Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+        egui::Color32::WHITE,
     );
     p.text(
-        pos2(rect.left() + 24.0, rect.center().y),
+        pos2(rect.left() + 27.0, rect.center().y),
         Align2::LEFT_CENTER,
         "Ovra",
         font::semibold(17.0),
@@ -173,15 +169,44 @@ pub fn header(
     zoom: f32,
     mini: bool,
     running: bool,
+    mark: egui::TextureId,
 ) {
     let compact = cx.bp.is_compact();
     let w = ui.available_width();
     let wide = w >= 1100.0;
     let medium = w >= 940.0;
     let roomy = w >= 640.0;
+    let advanced = cx.advanced;
     ui.horizontal_centered(|ui| {
         ui.spacing_mut().item_spacing.x = 10.0;
-        wordmark(ui);
+        wordmark(ui, mark);
+        if !advanced || mini {
+            if let Some(engine) = cx.engine.filter(|_| w > 460.0) {
+                crate::widgets::dot(ui, color::SIGNAL_LOW);
+                ui.label(
+                    RichText::new(format!("{:.1} kHz", engine.sample_rate() as f32 / 1000.0))
+                        .font(font::mono(11.0))
+                        .color(color::TEXT_DIM),
+                );
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                view_picker(
+                    ui,
+                    cx,
+                    if mini {
+                        View::Mini
+                    } else if state.mixer {
+                        View::Mixer
+                    } else {
+                        View::Voice
+                    },
+                );
+                for b in cx.scene.buses.iter().filter(|b| b.privacy && !b.mute) {
+                    privacy_badge(ui, &b.id, true);
+                }
+            });
+            return;
+        }
         ui.label(
             RichText::new(&cx.scene.name)
                 .font(font::semibold(13.0))
@@ -190,7 +215,7 @@ pub fn header(
         ui.separator();
 
         // Snapshot picker with capture and recall.
-        if roomy {
+        if roomy && advanced {
             let snaps: Vec<String> = cx.scene.snapshots.iter().map(|s| s.name.clone()).collect();
             egui::ComboBox::from_id_salt("snapshots")
                 .width(120.0)
@@ -231,7 +256,9 @@ pub fn header(
                     }
                 });
         }
-        ui.separator();
+        if roomy && advanced {
+            ui.separator();
+        }
 
         // Latency profile and engine status.
         let status_col = if running {
@@ -262,21 +289,18 @@ pub fn header(
                     .color(color::TEXT_DIM),
             );
         }
-        let diag = ui.add(egui::Button::new(
-            RichText::new("Diagnostics").font(font::ui(12.0)),
-        ));
-        egui::Popup::from_toggle_button_response(&diag)
-            .width(440.0)
-            .show(|ui| diagnostics(ui, cx));
+        if advanced {
+            let diag = ui.add(egui::Button::new(
+                RichText::new("Diagnostics").font(font::ui(12.0)),
+            ));
+            egui::Popup::from_toggle_button_response(&diag)
+                .width(440.0)
+                .show(|ui| diagnostics(ui, cx));
+        }
 
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
-            if toggle(ui, "Mini", mini, color::ACCENT, vec2(44.0, 24.0))
-                .on_hover_text("Mini mode: one compact always-on-top row")
-                .clicked()
-            {
-                cx.push(Action::ToggleMini);
-            }
+            view_picker(ui, cx, View::Advanced);
             if wide {
                 if toggle(ui, "+", false, color::ACCENT, vec2(24.0, 24.0))
                     .on_hover_text("Zoom in (Ctrl +)")
@@ -323,4 +347,25 @@ pub fn header(
         });
     });
     let _ = radius::PANEL;
+}
+
+fn view_picker(ui: &mut Ui, cx: &mut Ctx, current: View) {
+    egui::ComboBox::from_id_salt("view")
+        .selected_text(format!("{current:?}"))
+        .width(100.0)
+        .show_ui(ui, |ui| {
+            for view in [View::Voice, View::Mixer, View::Advanced, View::Mini] {
+                if ui
+                    .selectable_label(current == view, format!("{view:?}"))
+                    .clicked()
+                {
+                    cx.push(Action::SetView(view));
+                }
+            }
+            ui.separator();
+            if ui.button("Rescan devices").clicked() {
+                cx.push(Action::RescanDevices);
+                ui.close();
+            }
+        });
 }

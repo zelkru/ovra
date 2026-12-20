@@ -3,54 +3,54 @@
 
 use egui::Color32;
 
-/// Colors.
+/// Ash palette. Keep surfaces neutral and reserve color for state.
 pub mod color {
     use super::Color32;
 
     /// Window background.
-    pub const CANVAS: Color32 = Color32::from_rgb(0x0B, 0x0D, 0x10);
+    pub const CANVAS: Color32 = Color32::from_rgb(0x00, 0x00, 0x00);
     /// Strip and bus panels.
-    pub const SURFACE: Color32 = Color32::from_rgb(0x12, 0x15, 0x1A);
+    pub const SURFACE: Color32 = Color32::from_rgb(0x14, 0x14, 0x14);
     /// Controls and popovers.
-    pub const RAISED: Color32 = Color32::from_rgb(0x1A, 0x1E, 0x25);
+    pub const RAISED: Color32 = Color32::from_rgb(0x18, 0x18, 0x18);
     /// A step above raised, for hover states.
-    pub const RAISED_HOVER: Color32 = Color32::from_rgb(0x23, 0x28, 0x31);
+    pub const RAISED_HOVER: Color32 = Color32::from_rgb(0x20, 0x20, 0x20);
     /// Dividers and fader tracks.
-    pub const LINE: Color32 = Color32::from_rgb(0x23, 0x28, 0x33);
+    pub const LINE: Color32 = Color32::from_rgb(0x29, 0x29, 0x29);
     /// Labels and values.
-    pub const TEXT: Color32 = Color32::from_rgb(0xE8, 0xEC, 0xF2);
+    pub const TEXT: Color32 = Color32::from_rgb(0xd8, 0xd8, 0xd8);
     /// Units and captions.
-    pub const TEXT_DIM: Color32 = Color32::from_rgb(0x8A, 0x93, 0xA3);
+    pub const TEXT_DIM: Color32 = Color32::from_rgb(0x8a, 0x8a, 0x8a);
     /// Selection, focus, active routing.
-    pub const ACCENT: Color32 = Color32::from_rgb(0x7C, 0x9C, 0xFF);
+    pub const ACCENT: Color32 = Color32::from_rgb(0x82, 0xb8, 0xc8);
     /// Meter below -18 dBFS.
-    pub const SIGNAL_LOW: Color32 = Color32::from_rgb(0x3D, 0xDC, 0x97);
+    pub const SIGNAL_LOW: Color32 = Color32::from_rgb(0x90, 0xa9, 0x59);
     /// Meter from -18 to -6 dBFS.
-    pub const SIGNAL_MID: Color32 = Color32::from_rgb(0xF5, 0xC4, 0x51);
+    pub const SIGNAL_MID: Color32 = Color32::from_rgb(0xf4, 0xbf, 0x75);
     /// Meter above -6 dBFS, and clip.
-    pub const SIGNAL_HIGH: Color32 = Color32::from_rgb(0xFF, 0x5D, 0x5D);
+    pub const SIGNAL_HIGH: Color32 = Color32::from_rgb(0xd0, 0x60, 0x60);
     /// Solo.
     pub const SOLO: Color32 = SIGNAL_MID;
     /// Privacy bus badge.
-    pub const PRIVACY: Color32 = Color32::from_rgb(0xB4, 0x8C, 0xFF);
+    pub const PRIVACY: Color32 = Color32::from_rgb(0xc2, 0x8c, 0xb8);
     /// Text drawn on top of a saturated state color.
-    pub const ON_STATE: Color32 = Color32::from_rgb(0x0B, 0x0D, 0x10);
+    pub const ON_STATE: Color32 = Color32::from_rgb(0x00, 0x00, 0x00);
 
-    /// Mute: `#FF5D5D` at 85% opacity.
+    /// Mute: `#d06060` at 85% opacity.
     pub fn mute() -> Color32 {
-        Color32::from_rgba_unmultiplied(0xFF, 0x5D, 0x5D, 217)
+        Color32::from_rgba_unmultiplied(0xd0, 0x60, 0x60, 217)
     }
 
     /// Distinct hues for the eight equalizer bands.
     pub const BANDS: [Color32; 8] = [
-        Color32::from_rgb(0xFF, 0x7A, 0x7A),
-        Color32::from_rgb(0xFF, 0xA9, 0x5C),
-        Color32::from_rgb(0xF5, 0xD0, 0x5C),
-        Color32::from_rgb(0x7D, 0xE0, 0x8E),
-        Color32::from_rgb(0x4F, 0xD6, 0xD0),
-        Color32::from_rgb(0x7C, 0x9C, 0xFF),
-        Color32::from_rgb(0xB4, 0x8C, 0xFF),
-        Color32::from_rgb(0xFF, 0x86, 0xC8),
+        Color32::from_rgb(0xc5, 0x55, 0x55),
+        Color32::from_rgb(0xf4, 0xbf, 0x75),
+        Color32::from_rgb(0xfe, 0xca, 0x88),
+        Color32::from_rgb(0xaa, 0xc4, 0x74),
+        Color32::from_rgb(0x75, 0xb5, 0xaa),
+        Color32::from_rgb(0x82, 0xb8, 0xc8),
+        Color32::from_rgb(0xaa, 0x75, 0x9f),
+        Color32::from_rgb(0xc2, 0x8c, 0xb8),
     ];
 }
 

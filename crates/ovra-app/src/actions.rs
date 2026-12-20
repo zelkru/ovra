@@ -39,12 +39,19 @@ pub enum Action {
     Save,
     Retry,
     SetZoom(f32),
-    ToggleMini,
+    SetView(View),
     RescanDevices,
     /// Edit a plugin insert (target, slot index).
     EditPlugin(Target, usize),
     Error(String),
     ApplyPreset(usize, String),
     ToggleLimiter(usize),
-    SetAdvanced(bool),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum View {
+    Voice,
+    Mixer,
+    Advanced,
+    Mini,
 }

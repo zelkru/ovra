@@ -6,7 +6,7 @@ use ovra_scene::Scene;
 use ovra_ui::tokens::{color, font};
 use ovra_ui::Breakpoint;
 
-use crate::actions::{Action, Selection};
+use crate::actions::{Action, Selection, Target};
 
 /// Cached audio device names.
 #[derive(Debug, Default)]
@@ -37,6 +37,7 @@ impl Devices {
 /// Interface-only state that never reaches the scene.
 #[derive(Debug, Default)]
 pub struct UiState {
+    pub mixer: bool,
     pub selection: Selection,
     pub drawer_open: bool,
     pub eq_sel: usize,
@@ -141,18 +142,48 @@ pub fn name_label(
     )
 }
 
-/// Compact device picker. `None` means the system default.
+/// A missing device has different meanings depending on the channel.
+pub fn device_fallback(scene: &Scene, target: Target) -> &'static str {
+    match target {
+        Target::Strip(i) if scene.strips[i].kind == ovra_scene::StripKind::Virtual => "Automatic",
+        Target::Strip(i)
+            if scene
+                .strips
+                .iter()
+                .position(|s| s.kind == ovra_scene::StripKind::Hardware)
+                == Some(i) =>
+        {
+            "System default"
+        }
+        Target::Bus(i)
+            if scene
+                .engine
+                .clock_bus
+                .as_deref()
+                .and_then(|id| scene.bus_index(id))
+                .unwrap_or(0)
+                == i =>
+        {
+            "System default"
+        }
+        Target::Bus(i) if scene.buses[i].kind == ovra_scene::BusKind::Virtual => "Automatic",
+        _ => "Unassigned",
+    }
+}
+
+/// Compact device picker.
 pub fn device_picker(
     ui: &mut Ui,
     id: impl std::hash::Hash + std::fmt::Debug,
     current: Option<&str>,
+    fallback: &str,
     options: &[String],
     width: f32,
 ) -> Option<Option<String>> {
     let mut picked = None;
     let shown = match current {
         Some(n) => trunc(n, ((width / 6.2) as usize).max(4)),
-        None => "Default".to_owned(),
+        None => fallback.to_owned(),
     };
     egui::ComboBox::from_id_salt(id)
         .width(width)
@@ -160,10 +191,7 @@ pub fn device_picker(
         .selected_text(RichText::new(shown).font(font::ui(11.0)))
         .show_ui(ui, |ui| {
             ui.set_min_width(220.0);
-            if ui
-                .selectable_label(current.is_none(), "System default")
-                .clicked()
-            {
+            if ui.selectable_label(current.is_none(), fallback).clicked() {
                 picked = Some(None);
             }
             for name in options {
@@ -179,7 +207,7 @@ pub fn device_picker(
             }
         })
         .response
-        .on_hover_text(current.unwrap_or("System default device"));
+        .on_hover_text(current.unwrap_or(fallback));
     picked
 }
 

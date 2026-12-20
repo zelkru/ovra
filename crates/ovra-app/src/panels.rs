@@ -146,6 +146,7 @@ pub fn strip_panel(
             ui,
             ("strip-dev", &strip.id),
             current,
+            crate::widgets::device_fallback(cx.scene, target),
             &cx.devices.inputs,
             inner - 8.0,
         ) {
@@ -290,6 +291,7 @@ pub fn bus_panel(
             ui,
             ("bus-dev", &bus.id),
             current,
+            crate::widgets::device_fallback(cx.scene, target),
             &cx.devices.outputs,
             inner - 8.0,
         ) {

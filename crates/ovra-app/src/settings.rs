@@ -20,8 +20,8 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            width: 1360.0,
-            height: 820.0,
+            width: 560.0,
+            height: 380.0,
             zoom: 1.0,
             mini: false,
             advanced: false,
@@ -51,6 +51,10 @@ impl Settings {
             .ok()
             .and_then(|t| toml::from_str(&t).ok())
             .unwrap_or_default();
+        // The original full console opened at 1360 x 820.
+        if !s.advanced && (s.width, s.height) == (1360.0, 820.0) {
+            (s.width, s.height) = (560.0, 380.0);
+        }
         s.width = s.width.clamp(480.0, 7680.0);
         s.height = s.height.clamp(300.0, 4320.0);
         s.zoom = ovra_ui::theme::clamp_zoom(s.zoom);

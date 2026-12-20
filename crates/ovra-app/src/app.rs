@@ -5,21 +5,21 @@ use std::time::Duration;
 
 use egui::{Frame, Margin, Modifiers, RichText, Vec2, ViewportCommand, WindowLevel};
 use ovra_engine::{Session, SlotOwner};
-use ovra_scene::{DeviceRef, Scene};
+use ovra_scene::DeviceRef;
 use ovra_ui::tokens::{color, font};
 use ovra_ui::{theme, Breakpoint};
 
-use crate::actions::{Action, Selection, Target};
+use crate::actions::{Action, Selection, Target, View};
 use crate::drawer::{drawer, DRAWER_HEIGHT};
 use crate::header::header;
 use crate::meters::Meters;
 use crate::mini::{mini_row, MINI_HEIGHT};
 use crate::panels::mixing_surface;
-use crate::simple::simple_surface;
-use crate::voice;
 use crate::params_panel::ParamPanel;
 use crate::settings::{scene_path, Settings};
+use crate::simple::simple_surface;
 use crate::toast::{Kind, Toasts};
+use crate::voice;
 use crate::widgets::{Ctx, Devices, UiState};
 
 pub const MIN_WIDTH: f32 = 560.0;
@@ -27,6 +27,9 @@ pub const MIN_HEIGHT: f32 = 380.0;
 const MINI_MIN: Vec2 = Vec2::new(320.0, 180.0);
 
 pub struct OvraApp {
+    #[cfg(windows)]
+    tray: Option<crate::tray::Tray>,
+    mark: egui::TextureHandle,
     session: Session,
     meters: Meters,
     devices: Devices,
@@ -51,7 +54,8 @@ fn load_session() -> (Session, Option<String>, Vec<(String, String)>) {
             Err(e) => {
                 let bak = path.with_extension("toml.bak");
                 let _ = std::fs::rename(&path, &bak);
-                let mut s = Session::new(Scene::default_console(), Some(path));
+                let (scene, applied) = voice::first_run_scene();
+                let mut s = Session::new(scene, Some(path));
                 let _ = s.save();
                 return (
                     s,
@@ -59,23 +63,36 @@ fn load_session() -> (Session, Option<String>, Vec<(String, String)>) {
                         "Scene could not be read ({e}). A backup was kept as {}",
                         bak.display()
                     )),
+                    applied,
                 );
             }
         }
     }
-    let mut s = Session::new(Scene::default_console(), Some(path));
+    let (scene, applied) = voice::first_run_scene();
+    let mut s = Session::new(scene, Some(path));
     let _ = s.save();
-    (s, None)
+    (s, None, applied)
 }
 
 impl OvraApp {
     pub fn new(cc: &eframe::CreationContext<'_>, settings: Settings) -> Self {
         let ctx = &cc.egui_ctx;
         theme::install(ctx);
+        let icon = crate::icon();
+        let image = egui::ColorImage::from_rgba_unmultiplied(
+            [icon.width as usize, icon.height as usize],
+            &icon.rgba,
+        );
+        let mark = ctx.load_texture("ovra-mark", image, egui::TextureOptions::LINEAR);
         ctx.options_mut(|o| o.zoom_with_keyboard = false);
         theme::set_zoom(ctx, settings.zoom);
 
-        let (mut session, load_note) = load_session();
+        let (mut session, load_note, applied) = load_session();
+        let mut settings = settings;
+        for (strip, preset) in applied {
+            settings.presets.insert(strip, preset);
+        }
+        settings.save();
         let start_error = session.start().err().map(|e| e.to_string());
         let mut toasts = Toasts::default();
         if let Some(n) = load_note {
@@ -95,6 +112,9 @@ impl OvraApp {
             state.drawer_open = state.selection != Selection::None;
         }
         Self {
+            #[cfg(windows)]
+            tray: crate::tray::Tray::new(cc),
+            mark,
             session,
             meters: Meters::default(),
             devices: Devices::scan(),
@@ -278,13 +298,47 @@ impl OvraApp {
                     self.settings.save();
                     Ok(())
                 }
-                Action::ToggleMini => {
-                    self.settings.mini = !self.settings.mini;
-                    self.settings.save();
-                    Ok(())
-                }
                 Action::EditPlugin(t, slot) => {
                     self.open_plugin_editor(t, slot);
+                    Ok(())
+                }
+                Action::ApplyPreset(i, id) => {
+                    let mut ok = false;
+                    let r = self.session.edit_structure(|s| {
+                        if let Some(strip) = s.strips.get_mut(i) {
+                            ok = voice::apply_voice_preset(strip, &id);
+                        }
+                    });
+                    if ok {
+                        if let Some(strip) = self.session.scene().strips.get(i) {
+                            self.settings.presets.insert(strip.id.clone(), id);
+                            self.settings.save();
+                        }
+                    } else if r.is_ok() {
+                        self.toasts.push(ctx, Kind::Error, "Unknown voice preset");
+                    }
+                    r
+                }
+                Action::ToggleLimiter(i) => self.session.edit_structure(|s| {
+                    if let Some(strip) = s.strips.get_mut(i) {
+                        match strip
+                            .inserts
+                            .iter_mut()
+                            .find(|x| voice::is_limiter(&x.processor))
+                        {
+                            Some(slot) => slot.bypass = !slot.bypass,
+                            None => voice::ensure_limiter(strip),
+                        }
+                    }
+                }),
+                Action::SetView(view) => {
+                    self.settings.mini = view == View::Mini;
+                    self.settings.advanced = view == View::Advanced;
+                    self.state.mixer = view == View::Mixer;
+                    if !self.settings.advanced {
+                        self.state.drawer_open = false;
+                    }
+                    self.settings.save();
                     Ok(())
                 }
                 Action::RescanDevices => {
@@ -428,6 +482,10 @@ impl eframe::App for OvraApp {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        #[cfg(windows)]
+        if let Some(tray) = &self.tray {
+            tray.update(&ctx);
+        }
         let dt = ctx.input(|i| i.stable_dt).clamp(0.001, 0.1);
         self.handle_events(&ctx);
         let mut meters_active = self.meters.update(&self.session, dt);
@@ -449,6 +507,8 @@ impl eframe::App for OvraApp {
             engine: self.session.engine(),
             devices: &self.devices,
             bp,
+            advanced: self.settings.advanced,
+            presets: &self.settings.presets,
             actions,
         };
         let state = &mut self.state;
@@ -461,7 +521,17 @@ impl eframe::App for OvraApp {
             .show_separator_line(false)
             .frame(Frame::new().fill(color::SURFACE).inner_margin(pad))
             .show(ui, |ui| {
-                header(ui, &mut cx, state, undo, redo, zoom, mini, running);
+                header(
+                    ui,
+                    &mut cx,
+                    state,
+                    undo,
+                    redo,
+                    zoom,
+                    mini,
+                    running,
+                    self.mark.id(),
+                );
             });
 
         if !running && !mini {
@@ -494,7 +564,9 @@ impl eframe::App for OvraApp {
                 });
         }
 
-        let docked = bp == Breakpoint::Full
+        let advanced = self.settings.advanced;
+        let docked = advanced
+            && bp == Breakpoint::Full
             && state.drawer_open
             && state.selection != Selection::None
             && !mini;
@@ -519,13 +591,17 @@ impl eframe::App for OvraApp {
             .show(ui, |ui| {
                 if mini {
                     mini_row(ui, &mut cx, meters);
+                } else if !advanced && !state.mixer {
+                    crate::monitor::surface(ui, &mut cx, meters);
+                } else if !advanced {
+                    simple_surface(ui, &mut cx, state, meters);
                 } else {
                     mixing_surface(ui, &mut cx, state, meters);
                 }
             });
 
         // Compact layouts show the drawer as an overlay.
-        if !docked && state.drawer_open && state.selection != Selection::None && !mini {
+        if advanced && !docked && state.drawer_open && state.selection != Selection::None && !mini {
             let screen = ctx.content_rect();
             let h = DRAWER_HEIGHT.min(screen.height() * 0.7);
             egui::Area::new(egui::Id::NULL.with("drawer-overlay"))

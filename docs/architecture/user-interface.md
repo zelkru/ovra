@@ -8,29 +8,31 @@ that owns every color, metric, typeface, and custom widget. Rationale in
 
 ## Design language
 
-**Calm, precise, luminous.** A near-black canvas, surfaces separated by
-elevation rather than borders, and color reserved for signal and state.
+Ovra uses Ash. Black is the canvas, neutral grays separate controls and
+panels, and color indicates focus, signal and state.
 
 ### Color tokens
 
 | Token | Value | Use |
 |---|---|---|
-| `bg.canvas` | `#0B0D10` | Window background |
-| `bg.surface` | `#12151A` | Strip and bus panels |
-| `bg.raised` | `#1A1E25` | Controls, popovers |
-| `line.subtle` | `#232833` | Dividers, fader tracks |
-| `text.primary` | `#E8ECF2` | Labels, values |
-| `text.secondary` | `#8A93A3` | Units, captions |
-| `accent` | `#7C9CFF` | Selection, focus, active routing |
-| `signal.low` | `#3DDC97` | Meter, below -18 dBFS |
-| `signal.mid` | `#F5C451` | Meter, -18 to -6 dBFS |
-| `signal.high` | `#FF5D5D` | Meter, above -6 dBFS, clip |
-| `state.mute` | `#FF5D5D` at 85% | Mute |
-| `state.solo` | `#F5C451` | Solo |
-| `state.privacy` | `#B48CFF` | Privacy bus badge |
+| `bg.canvas` | `#000000` | Window background |
+| `bg.surface` | `#141414` | Strip and bus panels |
+| `bg.raised` | `#181818` | Controls, popovers |
+| `line.subtle` | `#292929` | Dividers, fader tracks |
+| `text.primary` | `#D8D8D8` | Labels, values |
+| `text.secondary` | `#8A8A8A` | Units, captions |
+| `accent` | `#82B8C8` | Selection, focus, active routing |
+| `signal.low` | `#90A959` | Meter, below -18 dBFS |
+| `signal.mid` | `#F4BF75` | Meter, -18 to -6 dBFS |
+| `signal.high` | `#D06060` | Meter, above -6 dBFS, clip |
+| `state.mute` | `#D06060` at 85% | Mute |
+| `state.solo` | `#F4BF75` | Solo |
+| `state.privacy` | `#C28CB8` | Privacy bus badge |
 
-All text meets WCAG AA contrast on its surface. A light theme is derived from
-the same token set in M5.
+The [icon source](../../crates/ovra-app/icon.svg) uses transparent cutouts.
+Export it as a 256 px RGBA PNG for the window, header and notification area,
+and as a Windows ICO with 16, 24, 32, 48, 64, 128 and 256 px sizes for Explorer.
+The [README banner](../assets/ovra.svg) contains outlined lettering.
 
 ### Typography and metrics
 
@@ -39,7 +41,17 @@ the same token set in M5.
 - Corner radius 10 px on panels, 6 px on controls.
 - All metrics scale with the system DPI and a user zoom (75% to 200%).
 
-## Layout
+## Desktop views
+
+Voice opens at 560 by 380 points and shows the first hardware input and the
+headphone bus. The view picker also opens Mixer, Advanced and Mini. Mixer
+shows routing and voice controls for individual channels. Mini stays on top.
+
+On Windows the notification icon owns the Open and Quit commands. Closing
+the main window hides it while audio continues. If the icon cannot be
+created, closing the window exits normally.
+
+## Advanced layout
 
 ```text
 ┌ Header: scene name · snapshot picker · profile · latency readout · CPU · privacy badges ┐
