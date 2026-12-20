@@ -1,0 +1,24 @@
+[package]
+name = "ovra-cli"
+description = "Command-line front end for the Ovra engine."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "ovra"
+path = "src/main.rs"
+
+[dependencies]
+ovra-engine.workspace = true
+ovra-scene.workspace = true
+ovra-control.workspace = true
+ovra-dsp.workspace = true
+clap.workspace = true
+anyhow.workspace = true
+
+[lints]
+workspace = true
