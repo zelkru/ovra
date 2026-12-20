@@ -29,7 +29,7 @@ contributor or automated agent. Read it top to bottom, then continue with
 | `ovra-engine` | cpal engine: clock device runs graph, follower rings, trimming, events. Verified on Windows 11 with real devices (WASAPI shared, about 100 callbacks/s at 48 kHz, no underruns after startup). |
 | `ovra-cli` | `devices`, `init`, `check`, `run` with live meters and mute/open commands. |
 | Docs | Brief, vision, feature matrix, architecture (7 documents), research (5), roadmap, ADRs. |
-| CI | Not yet configured (QA-1). |
+| CI | GitHub Actions: fmt, clippy `-D warnings`, tests on Windows and Ubuntu. Green. |
 
 ### Task checklist (M1)
 
@@ -38,7 +38,7 @@ contributor or automated agent. Read it top to bottom, then continue with
 - [x] GRF-1 to GRF-3
 - [x] ENG-1 to ENG-4
 - [x] CLI-1
-- [ ] QA-1 CI workflow (Windows and Linux)
+- [x] QA-1 CI workflow (Windows and Linux), green on first run
 - [ ] QA-2 loopback latency harness
 - [ ] QA-3 allocation guard
 
@@ -46,7 +46,7 @@ contributor or automated agent. Read it top to bottom, then continue with
 
 In order. Each item references a roadmap task.
 
-1. [ ] **QA-1** Add `.github/workflows/ci.yml`: fmt, clippy `-D warnings`, test on
+1. [x] **QA-1** Add `.github/workflows/ci.yml`: fmt, clippy `-D warnings`, test on
    `windows-latest` and `ubuntu-latest` (install `libasound2-dev`,
    `libpipewire-0.3-dev`, `libclang-dev` on Linux).
 2. [ ] **QA-3** Wrap `ClockState::render` in `assert_no_alloc` for debug builds and
