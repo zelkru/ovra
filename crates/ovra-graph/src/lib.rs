@@ -15,6 +15,11 @@
 
 use std::sync::Arc;
 
+mod inserts;
+use inserts::InsertChain;
+use inserts::SlotOwner as Owner;
+pub use inserts::{ExternalProcessor, PluginFactory, PluginRequest, SlotOwner};
+
 use ovra_control::{BusIndex, Command, StripIndex};
 use ovra_dsp::{
     db_to_gain, pan_gains, Compressor, CompressorParams, EqBand, FilterKind, Gate, GateParams,
@@ -122,6 +127,7 @@ struct Strip {
     eq: ParametricEq<2>,
     compressor: Compressor,
     compressor_enabled: bool,
+    inserts: InsertChain,
     fader: f32,
     pan: f32,
     mute: bool,
@@ -150,12 +156,32 @@ impl Strip {
 struct Bus {
     mix: StereoBuffer,
     eq: ParametricEq<2>,
+    inserts: InsertChain,
     fader: f32,
     mute: bool,
     mono: bool,
     privacy: bool,
     gain: SmoothedValue,
     meter: MeterTap,
+}
+
+/// Options for [`Mixer::build`].
+#[derive(Default)]
+pub struct BuildOptions<'a, 'f> {
+    /// Keep privacy buses that the scene holds open (used when replacing a
+    /// running graph, where the user already opened them deliberately).
+    pub keep_open_privacy_buses: bool,
+    /// Instantiates plugin slots.
+    pub plugins: Option<&'a mut PluginFactory<'f>>,
+}
+
+impl std::fmt::Debug for BuildOptions<'_, '_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BuildOptions")
+            .field("keep_open_privacy_buses", &self.keep_open_privacy_buses)
+            .field("plugins", &self.plugins.is_some())
+            .finish()
+    }
 }
 
 /// Read-side handles to every meter, for the user interface.
@@ -177,8 +203,24 @@ pub struct Mixer {
 impl Mixer {
     /// Builds a mixer for `scene`. Allocates; call off the audio thread.
     ///
-    /// Privacy buses are forced muted regardless of their saved state.
+    /// Privacy buses are forced muted regardless of their saved state, and
+    /// plugin slots pass audio through. See [`Mixer::build`] for options.
     pub fn new(scene: &Scene, sample_rate: f32, max_frames: usize) -> (Self, MeterBank) {
+        Self::build(scene, sample_rate, max_frames, BuildOptions::default())
+    }
+
+    /// Builds a mixer with explicit options. Allocates; call off the audio thread.
+    pub fn build(
+        scene: &Scene,
+        sample_rate: f32,
+        max_frames: usize,
+        mut options: BuildOptions<'_, '_>,
+    ) -> (Self, MeterBank) {
+        let mut no_plugins = |_: &PluginRequest<'_>| None;
+        let plugins: &mut PluginFactory<'_> = match options.plugins.as_mut() {
+            Some(f) => &mut **f,
+            None => &mut no_plugins,
+        };
         let mut bank = MeterBank {
             strips: Vec::with_capacity(scene.strips.len()),
             buses: Vec::with_capacity(scene.buses.len()),
@@ -187,14 +229,22 @@ impl Mixer {
         let buses: Vec<Bus> = scene
             .buses
             .iter()
-            .map(|b| {
+            .enumerate()
+            .map(|(index, b)| {
                 let shared = SharedMeter::new();
                 bank.buses.push(shared.clone());
-                let mute = b.mute || b.privacy;
+                let mute = b.mute || (b.privacy && !options.keep_open_privacy_buses);
                 let fader = db_to_gain(b.gain_db);
                 Bus {
                     mix: StereoBuffer::new(max_frames),
                     eq: build_eq(sample_rate, &b.eq),
+                    inserts: InsertChain::build(
+                        &b.inserts,
+                        Owner::Bus(index),
+                        sample_rate,
+                        max_frames,
+                        plugins,
+                    ),
                     fader,
                     mute,
                     mono: b.mono,
@@ -208,7 +258,8 @@ impl Mixer {
         let strips: Vec<Strip> = scene
             .strips
             .iter()
-            .map(|s| {
+            .enumerate()
+            .map(|(index, s)| {
                 let shared = SharedMeter::new();
                 bank.strips.push(shared.clone());
                 let routes = s
@@ -223,6 +274,13 @@ impl Mixer {
                     eq: build_eq(sample_rate, &s.eq),
                     compressor: Compressor::new(sample_rate, compressor_params(&s.compressor)),
                     compressor_enabled: s.compressor.enabled,
+                    inserts: InsertChain::build(
+                        &s.inserts,
+                        Owner::Strip(index),
+                        sample_rate,
+                        max_frames,
+                        plugins,
+                    ),
                     fader: db_to_gain(s.gain_db),
                     pan: s.pan,
                     mute: s.mute,
@@ -264,6 +322,46 @@ impl Mixer {
 
     pub fn bus_count(&self) -> usize {
         self.buses.len()
+    }
+
+    /// Latency added by the insert chain of a strip, in samples.
+    pub fn strip_insert_latency(&self, strip: usize) -> u32 {
+        self.strips
+            .get(strip)
+            .map_or(0, |s| s.inserts.latency_samples())
+    }
+
+    /// Latency added by the insert chain of a bus, in samples.
+    pub fn bus_insert_latency(&self, bus: usize) -> u32 {
+        self.buses
+            .get(bus)
+            .map_or(0, |b| b.inserts.latency_samples())
+    }
+
+    /// Plugin slots across the graph that could not be instantiated.
+    /// Removes every hosted plugin processor from the graph so the owner
+    /// can shut them down. Call only on a graph that no longer runs.
+    pub fn take_external_processors(&mut self) -> Vec<Box<dyn ExternalProcessor>> {
+        let mut out = Vec::new();
+        for s in self.strips.iter_mut() {
+            s.inserts.take_external(&mut out);
+        }
+        for b in self.buses.iter_mut() {
+            b.inserts.take_external(&mut out);
+        }
+        out
+    }
+
+    pub fn unavailable_plugins(&self) -> usize {
+        self.strips
+            .iter()
+            .map(|s| s.inserts.unavailable())
+            .sum::<usize>()
+            + self
+                .buses
+                .iter()
+                .map(|b| b.inserts.unavailable())
+                .sum::<usize>()
     }
 
     /// Whether the bus is a privacy bus that is currently closed.
@@ -422,6 +520,7 @@ impl Mixer {
             if strip.compressor_enabled {
                 strip.compressor.process(&mut ch);
             }
+            strip.inserts.process(&mut ch);
             {
                 let [l, r] = &mut ch;
                 strip.gain_l.apply(l);
@@ -457,6 +556,7 @@ impl Mixer {
                 }
             }
             bus.eq.process(&mut ch);
+            bus.inserts.process(&mut ch);
             // One smoother drives both channels so the ramp is identical on
             // left and right; the safety clipper runs in the same pass.
             let [l, r] = &mut ch;
@@ -489,6 +589,7 @@ mod tests {
         Scene {
             version: SCENE_VERSION,
             name: "test".into(),
+            snapshots: Vec::new(),
             engine: Default::default(),
             strips: vec![mic, sys],
             buses: vec![
