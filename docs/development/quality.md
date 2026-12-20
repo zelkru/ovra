@@ -2,11 +2,19 @@
 
 ## Gates on every change
 
-1. `cargo fmt --check`
+1. `cargo fmt --all --check`
 2. `cargo clippy --all-targets -- -D warnings`
-3. `cargo test` on Windows and Linux
+3. `cargo test --all` on Windows and Linux
 4. No new allocation, lock, or I/O on the real-time path (reviewed; enforced by
    `assert_no_alloc` from QA-3)
+
+## Checks on resource-constrained workstations
+
+Run one build at a time. In PowerShell, set `$env:CARGO_BUILD_JOBS = "1"`
+and `$env:RUST_TEST_THREADS = "1"` for the current shell. Avoid running
+release linking, containers and debug builds together. Use hosted CI for
+the full platform matrix. After an interrupted build, check Git status,
+inspect the diff, and verify the exact revision before relying on old logs.
 
 ## Test strategy
 
