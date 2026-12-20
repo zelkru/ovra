@@ -165,6 +165,7 @@ mod tests {
     use ovra_control::{BusIndex, Command};
     use ovra_scene::Scene;
 
+    #[cfg(debug_assertions)]
     #[global_allocator]
     static ALLOC: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
 

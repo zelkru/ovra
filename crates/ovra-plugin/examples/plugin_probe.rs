@@ -3,7 +3,7 @@
 //! NaNs, and round trip its state.
 //!
 //! ```text
-//! cargo run -p ovra-plugin --example probe -- [--search DIRS] [--path FILE] [--name TEXT] [--format clap|vst3] [--list-only] [--editor [--secs N]]
+//! cargo run -p ovra-plugin --example plugin_probe -- [--search DIRS] [--path FILE] [--name TEXT] [--format clap|vst3] [--list-only] [--editor [--secs N]]
 //! ```
 //!
 //! `--search` adds search directories (same as the `OVRA_PLUGIN_PATH`
@@ -192,7 +192,10 @@ fn run_editor(plugin: &mut PluginInstance, name: &str, format: PluginFormat, sec
         println!("open_editor failed: {e}");
         return;
     }
-    println!("editor open: {} (window title {title:?})", plugin.editor_is_open());
+    println!(
+        "editor open: {} (window title {title:?})",
+        plugin.editor_is_open()
+    );
     // Opening twice must only raise the window.
     plugin.open_editor(&title).expect("reopen while open");
 

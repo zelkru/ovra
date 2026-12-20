@@ -98,6 +98,7 @@ impl Drop for Inner {
 /// Control-thread half of a hosted VST3 plugin.
 pub struct Vst3Control {
     // Declared first so the editor is torn down before the plugin.
+    #[cfg(windows)]
     editor: Option<editor::Vst3Editor>,
     inner: Arc<Inner>,
     descriptor: PluginDescriptor,
@@ -312,6 +313,7 @@ pub fn load(
         failed: false,
     };
     let control = Vst3Control {
+        #[cfg(windows)]
         editor: None,
         inner,
         descriptor: descriptor.clone(),

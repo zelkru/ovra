@@ -185,6 +185,7 @@ pub struct ClapControl {
     latency_ext: Option<PluginLatency>,
     #[cfg_attr(not(windows), allow(dead_code))]
     gui_ext: Option<PluginGui>,
+    #[cfg(windows)]
     editor: Option<editor::ClapEditor>,
     inbox: Arc<ParamInbox>,
     latency: Arc<AtomicU32>,
@@ -307,6 +308,7 @@ pub fn load_from_entry(
         params_ext,
         latency_ext,
         gui_ext,
+        #[cfg(windows)]
         editor: None,
         inbox: Arc::new(ParamInbox::new([])),
         latency: Arc::clone(&latency),

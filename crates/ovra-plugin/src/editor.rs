@@ -17,12 +17,12 @@ use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM}
 use windows::Win32::Graphics::Gdi::{GetSysColorBrush, COLOR_BTNFACE};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    AdjustWindowRectEx, CreateWindowExW, DefWindowProcW, DestroyWindow,
-    GetWindowLongPtrW, IsIconic, LoadCursorW, RegisterClassW, SetForegroundWindow,
-    SetWindowLongPtrW, SetWindowPos, ShowWindow, CS_DBLCLKS, CW_USEDEFAULT, GWLP_USERDATA,
-    GWL_EXSTYLE, GWL_STYLE, IDC_ARROW, SIZE_MINIMIZED, SWP_NOMOVE, SWP_NOZORDER, SW_HIDE,
-    SW_RESTORE, SW_SHOW, WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE, WM_SIZE, WNDCLASSW,
-    WS_CAPTION, WS_CLIPCHILDREN, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SYSMENU, WS_THICKFRAME,
+    AdjustWindowRectEx, CreateWindowExW, DefWindowProcW, DestroyWindow, GetWindowLongPtrW,
+    IsIconic, LoadCursorW, RegisterClassW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos,
+    ShowWindow, CS_DBLCLKS, CW_USEDEFAULT, GWLP_USERDATA, GWL_EXSTYLE, GWL_STYLE, IDC_ARROW,
+    SIZE_MINIMIZED, SWP_NOMOVE, SWP_NOZORDER, SW_HIDE, SW_RESTORE, SW_SHOW, WINDOW_EX_STYLE,
+    WINDOW_STYLE, WM_CLOSE, WM_SIZE, WNDCLASSW, WS_CAPTION, WS_CLIPCHILDREN, WS_MAXIMIZEBOX,
+    WS_MINIMIZEBOX, WS_SYSMENU, WS_THICKFRAME,
 };
 
 const CLASS_NAME: &str = "OvraPluginEditor";
@@ -90,9 +90,8 @@ fn outer_size(hwnd: HWND, width: u32, height: u32) -> (i32, i32) {
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     // SAFETY: the pointer was set from `Rc::as_ptr` and stays valid until the
     // owner clears it before dropping the `Rc`.
-    let shared = unsafe {
-        (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const EditorShared).as_ref()
-    };
+    let shared =
+        unsafe { (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const EditorShared).as_ref() };
     if let Some(shared) = shared {
         match msg {
             WM_CLOSE => {
@@ -103,13 +102,15 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 }
                 return LRESULT(0);
             }
-            WM_SIZE if !shared.suppress.get() && wparam.0 as u32 != SIZE_MINIMIZED => {
-                if shared.resizable.get() {
-                    let w = (lparam.0 & 0xFFFF) as u32;
-                    let h = ((lparam.0 >> 16) & 0xFFFF) as u32;
-                    if w > 0 && h > 0 {
-                        shared.pending_size.set(Some((w, h)));
-                    }
+            WM_SIZE
+                if !shared.suppress.get()
+                    && wparam.0 as u32 != SIZE_MINIMIZED
+                    && shared.resizable.get() =>
+            {
+                let w = (lparam.0 & 0xFFFF) as u32;
+                let h = ((lparam.0 >> 16) & 0xFFFF) as u32;
+                if w > 0 && h > 0 {
+                    shared.pending_size.set(Some((w, h)));
                 }
             }
             _ => {}
@@ -143,7 +144,10 @@ fn register_class() -> Result<()> {
                 lpszClassName: PCWSTR(name.leak().as_ptr()),
                 ..Default::default()
             };
-            OK.store(RegisterClassW(&class) != 0, std::sync::atomic::Ordering::Release);
+            OK.store(
+                RegisterClassW(&class) != 0,
+                std::sync::atomic::Ordering::Release,
+            );
         }
     });
     if OK.load(std::sync::atomic::Ordering::Acquire) {

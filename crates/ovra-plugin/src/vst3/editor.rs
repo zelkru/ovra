@@ -10,9 +10,6 @@ use crate::error::{PluginError, Result};
 #[cfg(windows)]
 pub(super) use win::Vst3Editor;
 
-#[cfg(not(windows))]
-pub(super) enum Vst3Editor {}
-
 #[cfg(windows)]
 mod win {
     use super::*;

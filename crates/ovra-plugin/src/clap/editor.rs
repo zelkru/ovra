@@ -11,9 +11,6 @@ use crate::error::{PluginError, Result};
 #[cfg(windows)]
 pub(super) use win::ClapEditor;
 
-#[cfg(not(windows))]
-pub(super) enum ClapEditor {}
-
 #[cfg(windows)]
 mod win {
     use super::*;
