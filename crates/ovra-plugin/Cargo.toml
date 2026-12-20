@@ -1,0 +1,39 @@
+[package]
+name = "ovra-plugin"
+description = "CLAP and VST3 plugin hosting for Ovra."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "ovra-scan"
+path = "src/bin/ovra-scan.rs"
+
+[dependencies]
+clack-host.workspace = true
+clack-extensions = { version = "0.2", features = ["clack-host", "audio-ports", "params", "state", "latency", "gui"] }
+vst3.workspace = true
+libloading = "0.8"
+serde.workspace = true
+serde_json = "1"
+thiserror.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_LibraryLoader",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[dev-dependencies]
+tempfile = "3"
+clack-plugin = "0.2"
+clack-host = { workspace = true, features = ["clack-plugin"] }
+clack-extensions = { version = "0.2", features = ["clack-plugin", "clack-host", "audio-ports", "params", "state", "latency", "gui"] }
+
+[lints]
+workspace = true
