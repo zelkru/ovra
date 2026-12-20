@@ -12,6 +12,8 @@
 
 pub use ovra_scene::{CompressorConfig, EqBandConfig, GateConfig};
 
+pub mod recall;
+
 /// Index of a strip in the active scene.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct StripIndex(pub u16);
