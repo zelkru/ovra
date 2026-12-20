@@ -1,0 +1,14 @@
+[package]
+name = "ovra-dsp"
+description = "Real-time safe DSP primitives for the Ovra mixing engine."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true
