@@ -47,3 +47,12 @@ While `ovra run` is active, type `m <strip-id>` to toggle a strip mute,
 
 `lto = "thin"`, `codegen-units = 1`, `panic = "abort"` (a panic on the audio
 thread must never unwind across FFI into a driver or plugin).
+
+## Windows builds from CI
+
+A push to `develop` runs the Windows release build after the Windows tests.
+Download the artifact matching the exact commit from a successful workflow.
+It expires after 14 days. The [Windows bundle guide](windows-bundle.md)
+lists the files and explains how to use them. This build does not create a
+GitHub release. Use `cargo build --locked --release --workspace --bins`
+to produce the same set of executables locally.

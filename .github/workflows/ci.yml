@@ -18,7 +18,7 @@ jobs:
       matrix:
         os: [windows-latest, ubuntu-latest]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - name: Install Linux audio development packages
         if: runner.os == 'Linux'
@@ -41,3 +41,21 @@ jobs:
 
       - name: Test
         run: cargo test --all
+
+      - name: Build Windows desktop bundle
+        if: runner.os == 'Windows' && github.event_name == 'push' && github.ref == 'refs/heads/develop'
+        shell: pwsh
+        run: |
+          cargo build --locked --release --workspace --bins
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Path bundle | Out-Null
+          Copy-Item target/release/ovra-app.exe, target/release/ovra.exe, target/release/ovra-scan.exe, LICENSE, docs/development/windows-bundle.md bundle/
+
+      - name: Upload Windows desktop bundle
+        if: runner.os == 'Windows' && github.event_name == 'push' && github.ref == 'refs/heads/develop'
+        uses: actions/upload-artifact@v6
+        with:
+          name: ovra-windows-x64-${{ github.sha }}
+          path: bundle/
+          if-no-files-found: error
+          retention-days: 14
