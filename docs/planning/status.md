@@ -20,7 +20,7 @@ contributor or automated agent. Read it top to bottom, then continue with
 **Milestone:** M1 complete. M2 engine, session, Windows backend, and DSP work
 complete; desktop interface in progress. M3 PipeWire virtual devices and M4
 CLAP/VST3 hosting implemented ahead of schedule.
-**Last updated:** 2026-12-20.
+**Last updated:** 2026-12-20 (handoff before reformat).
 
 | Area | State |
 |---|---|
@@ -183,3 +183,56 @@ feature breadth.
   Open restores the window, Quit exits and a restart recalls the selected
   view. Check CPU independently with the window hidden. No new local
   hardware measurements were taken for this follow-up.
+
+### 2026-12-20: Handoff before the maintainer reformats the PC
+
+State at this point: `main`, `develop` and `feature/tray-session` point at the
+same verified revision; everything else listed below is not started. Nothing
+important lives only on the old machine except the items under "Restore on a
+fresh PC".
+
+**Open items, in priority order**
+
+1. **Hearing yourself feels delayed (UX-4).** Reported by the maintainer after
+   comparing with Voicemeeter, which feels instant. Not yet measured. The
+   monitoring path is input device period + link queue + output device period.
+   Known numbers: the Fifine capture endpoint negotiates 480 frames (10 ms) in
+   shared mode; its exclusive minimum is 144 frames (3 ms). The headset output
+   could not be opened while Voicemeeter held it, so no round trip was taken.
+   Next steps: (a) with Voicemeeter closed, run `ovra latency` on the real
+   Fifine to Corsair path and log the actual periods; (b) try the Performance
+   profile (exclusive) for the microphone only, which is acceptable because
+   other applications will listen to Ovra's own B buses; (c) shrink the link
+   target for same-clock paths; (d) consider a direct monitor tap that
+   bypasses the device link when input and output share a clock.
+2. **Logo and README.** The maintainer asked for a minimal flat logo with matte
+   colors and no gradients (a pentagon-like mark was liked), a centered banner,
+   and a README in the style of polished indie Windows apps: tagline, flat
+   badges, "Why Ovra" bullets, a screenshot, install section. Output to
+   `docs/assets/` (logo.svg, banner.svg, screenshot.png) and the app icon in
+   `crates/ovra-app/assets/`. No agent finished this; start from scratch.
+3. **CON-1.** Add and remove inputs and outputs from the Mixer view (any number,
+   not only A1 to A3), preserving routes, clock bus, plugin chains and private
+   bus state.
+4. **Installer and autostart (DEL-1, DEL-2).** `.exe` installer plus a portable
+   build; start with Windows. The Windows bundle job on `develop` already
+   produces an unsigned portable bundle.
+5. **iCUE presets (DEL-4).** Verify on the headset that Ovra in shared mode
+   leaves the iCUE settings intact.
+6. Remaining roadmap items are unchanged: PLG-4 verification, REC-1, APP-1,
+   DSP-11, QA-4.
+
+**Restore on a fresh PC**
+
+1. Install Rust (rustup, MSVC toolchain) and Visual Studio 2022 Build Tools
+   with the C++ workload; see [building.md](../development/building.md).
+2. Clone the repository, read this file, run the three CI checks.
+3. Back up before reformatting, because these are not in Git:
+   - `%APPDATA%\ovra\` (the scene with the maintainer's settings and saved
+     plugin state, plus the interface preferences);
+   - the TAL-Reverb-4 files (the `.clap` and `.vst3` builds), which came from
+     a Downloads folder; they can also be downloaded again from TAL;
+   - `Documents\Voicemeeter\VoicemeeterBanana_LastSettings.xml`, which
+     `ovra import-vm` can turn into a scene;
+   - Corsair iCUE profiles.
+4. Install VB-CABLE again if the virtual cable workflow is wanted.
