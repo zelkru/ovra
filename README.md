@@ -47,7 +47,11 @@ Windows virtual driver is still in development.
 cargo build --release -p ovra-cli
 ./target/release/ovra devices
 ./target/release/ovra init scene.toml
+./target/release/ovra check scene.toml
 ./target/release/ovra run scene.toml
 ```
+
+`ovra import-vm` converts a Voicemeeter Banana settings file into a scene and `ovra latency`
+measures round-trip latency through a loopback; see `ovra --help`.
 
 [Documentation](docs/README.md) · [Roadmap](docs/planning/roadmap.md) · [MIT license](LICENSE)
