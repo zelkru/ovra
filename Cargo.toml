@@ -20,7 +20,7 @@ edition = "2021"
 rust-version = "1.85"
 license = "MIT"
 repository = "https://github.com/zelkru/ovra"
-authors = ["zel (zelkru)"]
+authors = ["zelkru"]
 
 [workspace.dependencies]
 ovra-dsp = { path = "crates/ovra-dsp" }

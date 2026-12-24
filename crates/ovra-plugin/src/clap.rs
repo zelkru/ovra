@@ -122,7 +122,7 @@ impl HostHandlers for ClapHost {
 fn host_info() -> HostInfo {
     HostInfo::new(
         "Ovra",
-        "Ovra contributors",
+        "zelkru",
         "https://github.com/zelkru/ovra",
         env!("CARGO_PKG_VERSION"),
     )
